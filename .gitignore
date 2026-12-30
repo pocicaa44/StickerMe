@@ -1,3 +1,7 @@
+# Temporary UI dumps and screenshots
+*.png
+window_dump*.xml
+
 # Created by https://www.toptal.com/developers/gitignore/api/macos,linux,gradle,windows,android,androidstudio,java,kotlin
 # Edit at https://www.toptal.com/developers/gitignore?templates=macos,linux,gradle,windows,android,androidstudio,java,kotlin
 

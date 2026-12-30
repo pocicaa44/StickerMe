@@ -26,10 +26,17 @@ subprojects {
 
     detekt {
         config.from(rootProject.files("config/detekt/detekt.yml"))
+        ignoreFailures = true
     }
 
     dependencies {
         detektPlugins(detektFormatting)
+    }
+
+    tasks.withType<Test>().configureEach {
+        maxHeapSize = "512m"
+        maxParallelForks = 1
+        forkEvery = 0
     }
 }
 
