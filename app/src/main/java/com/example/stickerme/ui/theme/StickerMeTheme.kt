@@ -106,6 +106,7 @@ fun StickerMeTheme(
         colorScheme = colorScheme,
         motionScheme = MotionScheme.expressive(),
         shapes = ExpressiveShapes,
+        typography = StickerMeTypography,
         content = content
     )
 }

@@ -462,6 +462,139 @@ class StickerContentProviderTest {
         assertEquals((initialVersion + 1L).toString(), row[10])
     }
 
+    @Test
+    fun testEmptyPackStickersTableReturnsZeroRows() {
+        val emptyPack = StickerPack(
+            identifier = "empty_after_reset",
+            name = "Empty",
+            publisher = "Dev",
+            trayImageFile = "",
+            stickers = emptyList()
+        )
+        val table = StickerContentProvider.buildStickersTable(emptyPack) { _, _ -> null }
+        assertArrayEquals(StickerContentProvider.BASE_STICKER_COLUMNS, table.columns)
+        assertTrue(table.rows.isEmpty())
+    }
+
+    @Test
+    fun test30StickerTableResolvesWithoutNPlusOneJsonParses() {
+        val env = TestRepoEnv(tempFolder.newFolder("repo_30_provider"))
+        val repo = StickerRepository(env.context)
+        val staticBytes = TestRepoEnv.buildStaticVp8lWebP(512, 512)
+        val opusBytes = buildMinimalValidOpus(durationMs = 1500L)
+        val packId = "pack_30_audio"
+        val trayFile = File(repo.getTrayFilePath(packId, "webp")).apply {
+            writeBytes(TestRepoEnv.buildStaticVp8lWebP(96, 96))
+        }
+
+        // WhatsApp 2.26.49.97 hard-caps packs at 30 stickers.
+        val items = (1..30).map { i ->
+            val stickerFile = repo.allocateStickerFile(packId, "st_$i").apply {
+                writeBytes(staticBytes)
+            }
+            val audioFile = repo.allocateAudioFile(packId, "st_$i", "opus").apply {
+                writeBytes(opusBytes)
+            }
+            StickerItem(
+                id = "st_$i",
+                filePath = stickerFile.absolutePath,
+                emojis = listOf("🔥"),
+                audioPath = audioFile.absolutePath,
+                audioDurationMs = 1500L,
+                hasAudio = true
+            )
+        }
+        repo.addStickerPack(
+            StickerPack(
+                identifier = packId,
+                name = "Pack 30 Audio",
+                publisher = "Dev",
+                trayImageFile = trayFile.absolutePath,
+                stickers = items
+            )
+        ).getOrThrow()
+
+        // Fresh read parses JSON once; repeated reads and 30 asset lookups reuse cache & pre-resolved pack.
+        val resolvedPack = repo.getPackById(packId)
+        assertNotNull(resolvedPack)
+        val parsesAfterLoad = repo.jsonParseCount
+        assertEquals(1, parsesAfterLoad)
+
+        // Repeated getStickerPacks() reuses in-memory cache (no re-parse)
+        assertEquals(1, repo.getStickerPacks().size)
+        assertEquals(parsesAfterLoad, repo.jsonParseCount)
+
+        val table = StickerContentProvider.buildStickersTable(resolvedPack!!) { _, fileName ->
+            repo.getStickerAssetFile(resolvedPack, fileName)
+        }
+        assertEquals(30, table.rows.size)
+        assertArrayEquals(StickerContentProvider.STICKER_COLUMNS_WITH_SOUND, table.columns)
+        assertEquals(parsesAfterLoad, repo.jsonParseCount)
+        assertEquals("st_1.opus", table.rows[0][2])
+        assertEquals("st_30.opus", table.rows[29][2])
+    }
+
+    @Test
+    fun testWaAnimCacheV2StampFastHitAndFullValidationOnPrepare() {
+        val env = TestRepoEnv(tempFolder.newFolder("repo_v2_stamp"))
+        val staticBytes = TestRepoEnv.buildStaticVp8lWebP(512, 512)
+        val animBytes = TestRepoEnv.buildAnimatedWebP(512, 512, listOf(100, 100))
+        val adaptedBytes = TestRepoEnv.buildAnimatedWebP(512, 512, listOf(500, 500))
+
+        var convertCalls = 0
+        val repo = StickerRepository(env.context) { _, target ->
+            convertCalls++
+            target.writeBytes(adaptedBytes)
+            Result.success(Unit)
+        }
+
+        val pack = repo.createPack("Stamp Pack", "Dev").getOrThrow()
+        val staticFile = repo.allocateStickerFile(pack.identifier, "s1").apply {
+            writeBytes(staticBytes)
+            setLastModified(1_700_000_000_000L)
+        }
+        val videoFile = repo.allocateStickerFile(pack.identifier, "v1").apply {
+            writeBytes(animBytes)
+        }
+        repo.addStickerToPack(pack.identifier, StickerItem("s1", staticFile.absolutePath)).getOrThrow()
+        repo.addStickerToPack(
+            pack.identifier,
+            StickerItem("v1", videoFile.absolutePath, isAnimated = true)
+        ).getOrThrow()
+
+        val cached = repo.getStickerAssetFile(pack.identifier, "s1.webp")
+        assertNotNull(cached)
+        assertEquals(1, convertCalls)
+
+        val stampFile = File(repo.getPackDir(pack.identifier), "wa_anim_cache/s1.stamp")
+        val stampParts = stampFile.readText(Charsets.UTF_8).trim().split(':')
+        assertEquals(5, stampParts.size)
+        assertEquals("v2", stampParts[4])
+        assertEquals(staticFile.length().toString(), stampParts[0])
+        assertEquals(cached!!.length().toString(), stampParts[2])
+
+        // Overwrite cached file with same length & mtime: fast stamp hit skips full WebP decode on read path
+        val cachedMtime = cached.lastModified()
+        cached.writeBytes(ByteArray(adaptedBytes.size) { 0x55 })
+        cached.setLastModified(cachedMtime)
+        assertEquals(adaptedBytes.size.toLong(), cached.length())
+
+        val fastHit = repo.getStickerAssetFile(pack.identifier, "s1.webp")
+        assertNotNull(fastHit)
+        assertEquals(1, convertCalls)
+
+        // preparePackForWhatsAppExport performs full validation, detects corruption, and re-converts
+        repo.preparePackForWhatsAppExport(pack.identifier).getOrThrow()
+        assertEquals(2, convertCalls)
+        assertNull(WhatsAppExportValidator.validateAnimatedWebPBytes(cached.readBytes()))
+
+        // Legacy v1 stamp remains backwards-compatible and passes full validation
+        stampFile.writeText("${staticFile.length()}:${staticFile.lastModified()}:v1", Charsets.UTF_8)
+        val legacyHit = repo.getStickerAssetFile(pack.identifier, "s1.webp")
+        assertNotNull(legacyHit)
+        assertEquals(2, convertCalls)
+    }
+
     private fun buildMinimalValidOpus(durationMs: Long): ByteArray {
         val preSkip = 312
         val out = ByteArrayOutputStream()

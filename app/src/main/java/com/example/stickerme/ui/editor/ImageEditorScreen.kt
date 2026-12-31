@@ -2,10 +2,8 @@ package com.example.stickerme.ui.editor
 
 import android.content.ActivityNotFoundException
 import android.content.Context
-import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Typeface
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Log
@@ -98,6 +96,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.stickerme.R
 import com.example.stickerme.data.StickerItem
 import com.example.stickerme.data.StickerPack
@@ -143,7 +144,6 @@ private const val AUDIO_WAVEFORM_BUCKETS = 48
 private const val AUDIO_WINDOW_DEBOUNCE_MS = 120L
 private const val AUDIO_PLAYHEAD_POLL_MS = 33L
 private const val DEFAULT_EMOJI = "🙂"
-private val SUPPORTED_FONT_EXTENSIONS = setOf("ttf", "otf")
 
 private val CURATED_EMOJIS = listOf(
     "🙂", "😀", "😂", "🤣", "😍", "🥰", "😎", "🤩",
@@ -168,6 +168,7 @@ fun ImageEditorScreen(
 ) {
     val context = LocalContext.current
     val appContext = remember(context) { context.applicationContext }
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val audioPlayer = remember(appContext) { StickerAudioPlayer(appContext) }
@@ -231,6 +232,7 @@ fun ImageEditorScreen(
         isAudioPlaying = false
         audioPlayheadMs = audioClip?.trimStartMs ?: 0L
     }
+    val currentStopAudioPreview by rememberUpdatedState(stopAudioPreview)
 
     val requestExit: () -> Unit = {
         when {
@@ -248,6 +250,19 @@ fun ImageEditorScreen(
                     bmp.recycle()
                 }
             }
+        }
+    }
+
+    // Stop preview audio when backgrounded (matching MainActivity and VideoEditorScreen).
+    DisposableEffect(lifecycleOwner, audioPlayer) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                currentStopAudioPreview()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
         }
     }
 
@@ -391,7 +406,7 @@ fun ImageEditorScreen(
                     Log.e(TAG, "Font import failed: ${err.message}", err)
                     editorError = EditorError(
                         title = appContext.getString(R.string.text_font_import_failed),
-                        message = err.message ?: appContext.getString(R.string.font_read_failed)
+                        message = err.message ?: appContext.getString(R.string.font_invalid_message)
                     )
                 }
         }
@@ -425,16 +440,6 @@ fun ImageEditorScreen(
     ) { pickedUri: Uri? ->
         if (pickedUri == null) return@rememberLauncherForActivityResult
         stopAudioPreview()
-        try {
-            appContext.contentResolver.takePersistableUriPermission(
-                pickedUri,
-                Intent.FLAG_GRANT_READ_URI_PERMISSION
-            )
-        } catch (e: SecurityException) {
-            Log.w(TAG, "Persistable audio read permission unavailable: ${e.message}")
-        } catch (e: Exception) {
-            Log.w(TAG, "takePersistableUriPermission warning: ${e.message}")
-        }
 
         val requestGen = audioPickGeneration + 1
         audioPickGeneration = requestGen
@@ -531,7 +536,7 @@ fun ImageEditorScreen(
                 snackbarHostState.currentSnackbarData?.dismiss()
                 val action = snackbarHostState.showSnackbar(
                     message = appContext.getString(R.string.text_layer_deleted),
-                    actionLabel = appContext.getString(R.string.cancel),
+                    actionLabel = appContext.getString(R.string.undo),
                     duration = SnackbarDuration.Short
                 )
                 if (action == SnackbarResult.ActionPerformed && textLayers.none { it.id == snapshot.id }) {
@@ -1308,7 +1313,7 @@ private fun rememberLocalizedTextPanelLabels(): TextPanelLabels {
     val typefaceLabel = stringResource(R.string.text_typeface)
     val systemDefaultFont = stringResource(R.string.text_system_default)
     val importFont = stringResource(R.string.text_import_font)
-    val importFontHint = stringResource(R.string.text_font_import_failed_message)
+    val importFontHint = stringResource(R.string.text_import_font_hint)
     val textColorLabel = stringResource(R.string.text_color_label)
     val borderThicknessLabel = stringResource(R.string.text_outline_width)
     val borderThicknessFormat = stringResource(R.string.text_px_format)
@@ -1316,7 +1321,9 @@ private fun rememberLocalizedTextPanelLabels(): TextPanelLabels {
     val dropShadowTitle = stringResource(R.string.text_drop_shadow)
     val dropShadowSubtitle = stringResource(R.string.text_drop_shadow_subtitle)
     val letterSpacingLabel = stringResource(R.string.text_letter_spacing)
+    val letterSpacingFormat = stringResource(R.string.text_em_format)
     val textScaleLabel = stringResource(R.string.text_size)
+    val textScaleFormat = stringResource(R.string.text_scale_format)
 
     return remember(
         headerTitle,
@@ -1341,7 +1348,9 @@ private fun rememberLocalizedTextPanelLabels(): TextPanelLabels {
         dropShadowTitle,
         dropShadowSubtitle,
         letterSpacingLabel,
-        textScaleLabel
+        letterSpacingFormat,
+        textScaleLabel,
+        textScaleFormat
     ) {
         TextPanelLabels(
             headerTitle = headerTitle,
@@ -1367,7 +1376,9 @@ private fun rememberLocalizedTextPanelLabels(): TextPanelLabels {
             dropShadowTitle = dropShadowTitle,
             dropShadowSubtitle = dropShadowSubtitle,
             letterSpacingLabel = letterSpacingLabel,
-            textScaleLabel = textScaleLabel
+            letterSpacingFormat = letterSpacingFormat,
+            textScaleLabel = textScaleLabel,
+            textScaleFormat = textScaleFormat
         )
     }
 }
@@ -1517,7 +1528,7 @@ private fun decodePreviewBitmap(
 
 /**
  * Copies [fontUri] into `files/custom_fonts/` via [StickerRepository.saveImportedFont],
- * preserving `.ttf`/`.otf` extension and verifying the font loads with [Typeface.createFromFile].
+ * which validates the `.ttf`/`.otf` extension, size cap, SFNT/OTF header, and `Typeface.createFromFile`.
  */
 private fun importCustomFont(
     context: Context,
@@ -1528,12 +1539,9 @@ private fun importCustomFont(
         ?: return Result.failure(
             IllegalArgumentException(context.getString(R.string.font_name_unreadable))
         )
-    val ext = displayName.substringAfterLast('.', "").lowercase(Locale.ROOT)
-    if (ext !in SUPPORTED_FONT_EXTENSIONS) {
+    if (!StickerRepository.isSupportedFontExtension(displayName)) {
         return Result.failure(
-            IllegalArgumentException(
-                context.getString(R.string.font_format_unsupported, ext.ifEmpty { displayName })
-            )
+            IllegalArgumentException(context.getString(R.string.font_invalid_message))
         )
     }
 
@@ -1543,16 +1551,11 @@ private fun importCustomFont(
         IllegalStateException(context.getString(R.string.font_open_failed))
     )
 
-    val savedFile = saveResult.getOrElse { return Result.failure(it) }
-    return try {
-        Typeface.createFromFile(savedFile)
-        Result.success(savedFile)
-    } catch (e: RuntimeException) {
-        savedFile.delete()
-        Log.e(TAG, "Imported font failed Typeface verification: ${savedFile.absolutePath}", e)
-        Result.failure(
-            IllegalArgumentException(context.getString(R.string.font_invalid_or_corrupt, displayName))
-        )
+    return saveResult.recoverCatching { err ->
+        if (err is IllegalArgumentException) {
+            throw IllegalArgumentException(context.getString(R.string.font_invalid_message), err)
+        }
+        throw err
     }
 }
 

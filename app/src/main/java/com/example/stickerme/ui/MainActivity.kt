@@ -1,11 +1,13 @@
 package com.example.stickerme.ui
 
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
 import android.util.Log
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -13,7 +15,6 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
-import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -47,21 +48,20 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesomeMotion
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Collections
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.FontDownload
 import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Videocam
@@ -74,10 +74,8 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -99,6 +97,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -107,23 +106,29 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.core.os.LocaleListCompat
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.stickerme.R
+import com.example.stickerme.data.AppSettings
 import com.example.stickerme.data.PackNameError
 import com.example.stickerme.data.StickerItem
 import com.example.stickerme.data.StickerPack
 import com.example.stickerme.data.StickerRepository
+import com.example.stickerme.data.StorageHygiene
+import com.example.stickerme.data.StorageUsage
 import com.example.stickerme.engine.StickerAudioPlayer
+import com.example.stickerme.engine.StickerTextRenderer
+import com.example.stickerme.engine.VideoThumbnailExtractor
 import com.example.stickerme.ui.components.AnimatedStickerPreview
 import com.example.stickerme.ui.components.ExpressiveConfirmDialog
 import com.example.stickerme.ui.components.ExpressiveValidationAlertDialog
@@ -135,7 +140,9 @@ import com.example.stickerme.ui.components.RenamePackDialog
 import com.example.stickerme.ui.components.StickerImageLoader
 import com.example.stickerme.ui.editor.ImageEditorScreen
 import com.example.stickerme.ui.editor.VideoEditorScreen
+import com.example.stickerme.ui.settings.SettingsScreen
 import com.example.stickerme.ui.theme.StickerMeTheme
+import com.example.stickerme.ui.theme.tabular
 import com.example.stickerme.utils.DurationValidator
 import com.example.stickerme.utils.ExportResult
 import com.example.stickerme.utils.InstalledWhatsAppTarget
@@ -207,17 +214,31 @@ private fun packTypeMeta(pack: StickerPack): PackTypeMeta = when {
 
 class MainActivity : AppCompatActivity() {
     private lateinit var repository: StickerRepository
+    private lateinit var appSettings: AppSettings
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        appSettings = AppSettings(applicationContext)
         enableEdgeToEdge()
         repository = StickerRepository(this)
         StickerImageLoader.installSingleton(this)
 
         setContent {
-            val darkTheme = isSystemInDarkTheme()
+            val themeMode by appSettings.themeMode.collectAsState()
+            val darkTheme = themeMode.resolveDarkTheme(isSystemInDarkTheme())
             val view = LocalView.current
             if (!view.isInEditMode) {
+                LaunchedEffect(darkTheme) {
+                    val barStyle = if (darkTheme) {
+                        SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(
+                            android.graphics.Color.TRANSPARENT,
+                            android.graphics.Color.TRANSPARENT
+                        )
+                    }
+                    enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
+                }
                 SideEffect {
                     val controller = WindowCompat.getInsetsController(window, view)
                     controller.isAppearanceLightStatusBars = !darkTheme
@@ -231,17 +252,30 @@ class MainActivity : AppCompatActivity() {
                         modifier = Modifier.fillMaxSize(),
                         color = MaterialTheme.colorScheme.background
                     ) {
-                        MainAppNav(repository = repository)
+                        MainAppNav(repository = repository, appSettings = appSettings)
                     }
                 }
             }
+        }
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        @Suppress("DEPRECATION")
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            StickerImageLoader.clearMemory(this)
+            VideoThumbnailExtractor.clearCache()
+            StickerTextRenderer.sharedTypefaceCache.clearCache()
         }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MainAppNav(repository: StickerRepository) {
+fun MainAppNav(
+    repository: StickerRepository,
+    appSettings: AppSettings
+) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
@@ -257,15 +291,23 @@ fun MainAppNav(repository: StickerRepository) {
     var packs by remember { mutableStateOf<List<StickerPack>>(emptyList()) }
     var isLoadingPacks by remember { mutableStateOf(true) }
     var loadError by remember { mutableStateOf<String?>(null) }
-    var selectedPack by remember { mutableStateOf<StickerPack?>(null) }
+    var selectedPackId by rememberSaveable { mutableStateOf<String?>(null) }
+    val selectedPack = remember(packs, selectedPackId) {
+        selectedPackId?.let { id -> packs.firstOrNull { it.identifier == id } }
+    }
     var activeEditor by remember { mutableStateOf<ActiveEditor?>(null) }
 
     var isFabMenuExpanded by remember { mutableStateOf(false) }
     var showCreatePackDialog by remember { mutableStateOf(false) }
     var createPackPendingKind by remember { mutableStateOf<StickerPickKind?>(null) }
 
-    var showAddFontDialog by remember { mutableStateOf(false) }
-    var showLanguageMenu by remember { mutableStateOf(false) }
+    val themeMode by appSettings.themeMode.collectAsState()
+    var showSettings by rememberSaveable { mutableStateOf(false) }
+    var selectedLanguage by remember { mutableStateOf(appSettings.getCurrentLanguage()) }
+    var customFonts by remember { mutableStateOf<List<File>>(emptyList()) }
+    var isImportingFont by remember { mutableStateOf(false) }
+    var storageUsage by remember { mutableStateOf<StorageUsage?>(null) }
+    var isResetting by remember { mutableStateOf(false) }
     var showPackMenu by remember { mutableStateOf(false) }
     var packToRename by remember { mutableStateOf<StickerPack?>(null) }
     var packToDelete by remember { mutableStateOf<StickerPack?>(null) }
@@ -290,11 +332,13 @@ fun MainAppNav(repository: StickerRepository) {
             loaded.onSuccess { list ->
                 packs = list
                 loadError = null
-                selectedPack?.let { current ->
-                    selectedPack = list.firstOrNull { it.identifier == current.identifier }
+                val currentPack = selectedPackId?.let { id ->
+                    list.firstOrNull { it.identifier == id }
+                }
+                if (selectedPackId != null && currentPack == null) {
+                    selectedPackId = null
                 }
                 viewingSticker?.let { currentSticker ->
-                    val currentPack = selectedPack
                     viewingSticker = currentPack?.stickers?.firstOrNull { it.id == currentSticker.id }
                 }
             }.onFailure { err ->
@@ -303,6 +347,30 @@ fun MainAppNav(repository: StickerRepository) {
                     ?: context.getString(R.string.home_load_failed)
                 Log.e(TAG, "Failed to reload sticker packs", err)
             }
+        }
+    }
+
+    fun refreshStorageAndFonts() {
+        scope.launch {
+            val appCtx = context.applicationContext
+            val (fonts, usage) = withContext(Dispatchers.IO) {
+                repository.getCustomFonts() to StorageHygiene.measureStorage(appCtx)
+            }
+            customFonts = fonts
+            storageUsage = usage
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) {
+            StorageHygiene.sweepOrphansAndTemps(context.applicationContext, repository)
+        }
+    }
+
+    LaunchedEffect(showSettings) {
+        if (showSettings) {
+            selectedLanguage = appSettings.getCurrentLanguage()
+            refreshStorageAndFonts()
         }
     }
 
@@ -320,7 +388,10 @@ fun MainAppNav(repository: StickerRepository) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_STOP -> audioPlayer.stop()
-                Lifecycle.Event.ON_RESUME -> refresh()
+                Lifecycle.Event.ON_RESUME -> {
+                    selectedLanguage = appSettings.getCurrentLanguage()
+                    refresh()
+                }
                 else -> Unit
             }
         }
@@ -328,6 +399,60 @@ fun MainAppNav(repository: StickerRepository) {
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
             audioPlayer.release()
+        }
+    }
+
+    val fontPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        isImportingFont = true
+        scope.launch {
+            val appCtx = context.applicationContext
+            val (updatedFonts, updatedUsage, message) = withContext(Dispatchers.IO) {
+                val displayName = resolveDocumentDisplayName(appCtx, uri)
+                if (displayName.isNullOrBlank() ||
+                    !StickerRepository.isSupportedFontExtension(displayName)
+                ) {
+                    return@withContext Triple(
+                        null as List<File>?,
+                        null as StorageUsage?,
+                        appCtx.getString(R.string.font_invalid_message)
+                    )
+                }
+                try {
+                    val result = appCtx.contentResolver.openInputStream(uri)?.use { stream ->
+                        repository.saveImportedFont(displayName, stream)
+                    }
+                    if (result == null) {
+                        Triple(null, null, appCtx.getString(R.string.font_invalid_message))
+                    } else {
+                        result.fold(
+                            onSuccess = { savedFile ->
+                                StickerTextRenderer.sharedTypefaceCache.invalidate(
+                                    savedFile.absolutePath
+                                )
+                                Triple(
+                                    repository.getCustomFonts(),
+                                    StorageHygiene.measureStorage(appCtx),
+                                    appCtx.getString(R.string.text_font_imported, savedFile.name)
+                                )
+                            },
+                            onFailure = { err ->
+                                Log.e(TAG, "Font import failed for '$displayName'", err)
+                                Triple(null, null, appCtx.getString(R.string.font_invalid_message))
+                            }
+                        )
+                    }
+                } catch (e: Exception) {
+                    Log.e(TAG, "Unexpected font import error for $uri", e)
+                    Triple(null, null, appCtx.getString(R.string.font_invalid_message))
+                }
+            }
+            isImportingFont = false
+            if (updatedFonts != null) customFonts = updatedFonts
+            if (updatedUsage != null) storageUsage = updatedUsage
+            snackbarHostState.showSnackbar(message)
         }
     }
 
@@ -381,7 +506,7 @@ fun MainAppNav(repository: StickerRepository) {
             targets.isEmpty() -> {
                 noticeDialog = NoticeDialogState(
                     title = context.getString(R.string.export_no_wa_title),
-                    message = context.getString(R.string.export_no_wa_to_export)
+                    message = context.getString(R.string.export_no_wa_installed)
                 )
             }
             targets.size > 1 -> {
@@ -511,7 +636,7 @@ fun MainAppNav(repository: StickerRepository) {
             }
             availablePacks.size == 1 -> {
                 val target = availablePacks.first()
-                selectedPack = target
+                selectedPackId = target.identifier
                 requestPickForPack(target, kind)
             }
             else -> {
@@ -520,10 +645,15 @@ fun MainAppNav(repository: StickerRepository) {
         }
     }
 
-    // Back stack: FAB menu (in PillsUpFabMenu) -> dialogs -> editors -> pack detail -> home
-    BackHandler(enabled = selectedPack != null && activeEditor == null && !isFabMenuExpanded) {
+    // Back stack: FAB menu (in PillsUpFabMenu) -> dialogs -> editors -> settings -> pack detail -> home
+    BackHandler(enabled = showSettings && activeEditor == null) {
+        showSettings = false
+    }
+    BackHandler(
+        enabled = selectedPackId != null && !showSettings && activeEditor == null && !isFabMenuExpanded
+    ) {
         audioPlayer.stop()
-        selectedPack = null
+        selectedPackId = null
     }
 
     val isEditing = activeEditor != null
@@ -546,7 +676,12 @@ fun MainAppNav(repository: StickerRepository) {
                         repository = repository,
                         onSaved = { updatedPack ->
                             activeEditor = null
-                            selectedPack = updatedPack
+                            packs = if (packs.any { it.identifier == updatedPack.identifier }) {
+                                packs.map { if (it.identifier == updatedPack.identifier) updatedPack else it }
+                            } else {
+                                packs + updatedPack
+                            }
+                            selectedPackId = updatedPack.identifier
                             refresh()
                             scope.launch {
                                 snackbarHostState.showSnackbar(
@@ -564,7 +699,12 @@ fun MainAppNav(repository: StickerRepository) {
                         repository = repository,
                         onSaved = { updatedPack ->
                             activeEditor = null
-                            selectedPack = updatedPack
+                            packs = if (packs.any { it.identifier == updatedPack.identifier }) {
+                                packs.map { if (it.identifier == updatedPack.identifier) updatedPack else it }
+                            } else {
+                                packs + updatedPack
+                            }
+                            selectedPackId = updatedPack.identifier
                             refresh()
                             scope.launch {
                                 snackbarHostState.showSnackbar(
@@ -580,6 +720,131 @@ fun MainAppNav(repository: StickerRepository) {
                 }
                 null -> Unit
             }
+        } else if (showSettings) {
+            val usage = storageUsage
+            val storageSummaryText = if (usage == null) {
+                stringResource(R.string.settings_storage_calculating)
+            } else {
+                stringResource(
+                    R.string.settings_storage_usage,
+                    StorageHygiene.formatBytes(usage.totalBytes)
+                )
+            }
+            val cacheSummaryText = if (usage == null) {
+                stringResource(R.string.settings_storage_calculating)
+            } else {
+                StorageHygiene.formatBytes(usage.cacheBytes)
+            }
+
+            SettingsScreen(
+                themeMode = themeMode,
+                onThemeModeChange = { mode -> appSettings.setThemeMode(mode) },
+                selectedLanguage = selectedLanguage,
+                onLanguageChange = { lang ->
+                    selectedLanguage = lang
+                    appSettings.setLanguage(lang)
+                },
+                customFonts = customFonts,
+                onAddFontClick = {
+                    runCatching { fontPickerLauncher.launch("*/*") }
+                        .onFailure { err ->
+                            Log.w(TAG, "Unable to launch font picker", err)
+                            noticeDialog = NoticeDialogState(
+                                title = context.getString(R.string.font_picker_unavailable_title),
+                                message = context.getString(R.string.font_picker_unavailable_message)
+                            )
+                        }
+                },
+                onDeleteFont = { font ->
+                    scope.launch {
+                        val appCtx = context.applicationContext
+                        val (deleted, updatedFonts, updatedUsage) = withContext(Dispatchers.IO) {
+                            val removed = repository.deleteCustomFont(font.name)
+                            if (removed) {
+                                StickerTextRenderer.sharedTypefaceCache.invalidate(font.absolutePath)
+                            }
+                            Triple(
+                                removed,
+                                repository.getCustomFonts(),
+                                StorageHygiene.measureStorage(appCtx)
+                            )
+                        }
+                        customFonts = updatedFonts
+                        storageUsage = updatedUsage
+                        if (deleted) {
+                            snackbarHostState.showSnackbar(
+                                context.getString(R.string.font_deleted)
+                            )
+                        }
+                    }
+                },
+                storageSummaryText = storageSummaryText,
+                cacheSummaryText = cacheSummaryText,
+                isResetting = isResetting,
+                onClearCacheClick = {
+                    scope.launch {
+                        val appCtx = context.applicationContext
+                        val (freed, updatedUsage) = withContext(Dispatchers.IO) {
+                            val bytes = StorageHygiene.clearTempCache(appCtx) {
+                                StickerImageLoader.clearAll(appCtx)
+                            }
+                            bytes to StorageHygiene.measureStorage(appCtx)
+                        }
+                        storageUsage = updatedUsage
+                        snackbarHostState.showSnackbar(
+                            context.getString(
+                                R.string.settings_cache_cleared,
+                                StorageHygiene.formatBytes(freed)
+                            )
+                        )
+                    }
+                },
+                onDeleteAllDataConfirm = {
+                    if (isResetting) return@SettingsScreen
+                    isResetting = true
+                    audioPlayer.stop()
+                    scope.launch {
+                        val appCtx = context.applicationContext
+                        val outcome = withContext(Dispatchers.IO) {
+                            val cleared = StorageHygiene.resetAllData(
+                                context = appCtx,
+                                repository = repository,
+                                onStopAudio = {},
+                                onClearCaches = {
+                                    StickerImageLoader.clearAll(appCtx)
+                                    VideoThumbnailExtractor.clearCache()
+                                    StickerTextRenderer.sharedTypefaceCache.clearCache()
+                                }
+                            )
+                            ResetOutcome(
+                                ok = cleared,
+                                packs = repository.getStickerPacksResult().getOrDefault(emptyList()),
+                                fonts = repository.getCustomFonts(),
+                                usage = StorageHygiene.measureStorage(appCtx)
+                            )
+                        }
+                        isResetting = false
+                        selectedPackId = null
+                        viewingSticker = null
+                        packs = outcome.packs
+                        loadError = null
+                        customFonts = outcome.fonts
+                        storageUsage = outcome.usage
+                        snackbarHostState.showSnackbar(
+                            context.getString(
+                                if (outcome.ok) {
+                                    R.string.settings_all_data_deleted
+                                } else {
+                                    R.string.settings_reset_failed
+                                }
+                            )
+                        )
+                    }
+                },
+                onBack = { showSettings = false },
+                isImportingFont = isImportingFont,
+                snackbarHostState = snackbarHostState
+            )
         } else {
             val currentPack = selectedPack
             Scaffold(
@@ -597,18 +862,18 @@ fun MainAppNav(repository: StickerRepository) {
                                 Column {
                                     Text(
                                         text = stringResource(R.string.app_name),
-                                        style = MaterialTheme.typography.titleLarge.copy(
-                                            fontWeight = FontWeight.Bold
+                                        style = MaterialTheme.typography.titleLarge
+                                    )
+                                    if (packs.isNotEmpty()) {
+                                        Text(
+                                            text = stringResource(
+                                                R.string.home_pack_count_format,
+                                                packs.size
+                                            ),
+                                            style = MaterialTheme.typography.bodySmall.tabular(),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
-                                    )
-                                    Text(
-                                        text = stringResource(
-                                            R.string.home_pack_count_format,
-                                            packs.size
-                                        ),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                                    }
                                 }
                             },
                             actions = {
@@ -623,74 +888,17 @@ fun MainAppNav(repository: StickerRepository) {
                                         contentDescription = stringResource(R.string.home_new_pack)
                                     )
                                 }
-                                IconButton(onClick = { showAddFontDialog = true }) {
+                                IconButton(
+                                    onClick = {
+                                        audioPlayer.stop()
+                                        isFabMenuExpanded = false
+                                        showSettings = true
+                                    }
+                                ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.FontDownload,
-                                        contentDescription = stringResource(
-                                            R.string.custom_fonts_manage_desc
-                                        )
+                                        imageVector = Icons.Rounded.Settings,
+                                        contentDescription = stringResource(R.string.settings_desc)
                                     )
-                                }
-                                Box {
-                                    IconButton(onClick = { showLanguageMenu = true }) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Language,
-                                            contentDescription = stringResource(R.string.language)
-                                        )
-                                    }
-                                    val activeLocaleTags =
-                                        AppCompatDelegate.getApplicationLocales().toLanguageTags()
-                                    val selectedLangKey = when {
-                                        activeLocaleTags.startsWith("id") ||
-                                            activeLocaleTags.startsWith("in") -> "id"
-                                        activeLocaleTags.startsWith("en") -> "en"
-                                        else -> ""
-                                    }
-                                    DropdownMenu(
-                                        expanded = showLanguageMenu,
-                                        onDismissRequest = { showLanguageMenu = false }
-                                    ) {
-                                        val options = listOf(
-                                            Triple(
-                                                "",
-                                                stringResource(R.string.language_system),
-                                                LocaleListCompat.getEmptyLocaleList()
-                                            ),
-                                            Triple(
-                                                "en",
-                                                stringResource(R.string.language_english),
-                                                LocaleListCompat.forLanguageTags("en")
-                                            ),
-                                            Triple(
-                                                "id",
-                                                stringResource(R.string.language_indonesian),
-                                                LocaleListCompat.forLanguageTags("id")
-                                            )
-                                        )
-                                        options.forEach { (key, label, localeList) ->
-                                            val isSelected = selectedLangKey == key
-                                            DropdownMenuItem(
-                                                text = { Text(label) },
-                                                trailingIcon = if (isSelected) {
-                                                    {
-                                                        Icon(
-                                                            imageVector = Icons.Rounded.Check,
-                                                            contentDescription = null,
-                                                            tint = MaterialTheme.colorScheme.primary
-                                                        )
-                                                    }
-                                                } else {
-                                                    null
-                                                },
-                                                onClick = {
-                                                    showLanguageMenu = false
-                                                    AppCompatDelegate.setApplicationLocales(
-                                                        localeList
-                                                    )
-                                                }
-                                            )
-                                        }
-                                    }
                                 }
                             },
                             colors = TopAppBarDefaults.topAppBarColors(
@@ -705,7 +913,7 @@ fun MainAppNav(repository: StickerRepository) {
                                     onClick = {
                                         audioPlayer.stop()
                                         isFabMenuExpanded = false
-                                        selectedPack = null
+                                        selectedPackId = null
                                     }
                                 ) {
                                     Icon(
@@ -718,9 +926,7 @@ fun MainAppNav(repository: StickerRepository) {
                                 Column {
                                     Text(
                                         text = currentPack.name,
-                                        style = MaterialTheme.typography.titleLarge.copy(
-                                            fontWeight = FontWeight.Bold
-                                        ),
+                                        style = MaterialTheme.typography.titleLarge,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -729,7 +935,7 @@ fun MainAppNav(repository: StickerRepository) {
                                             R.string.by_publisher_format,
                                             currentPack.publisher
                                         ),
-                                        style = MaterialTheme.typography.labelSmall,
+                                        style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
@@ -788,22 +994,6 @@ fun MainAppNav(repository: StickerRepository) {
                                         DropdownMenuItem(
                                             text = {
                                                 Text(
-                                                    stringResource(
-                                                        R.string.custom_fonts_manage_desc
-                                                    )
-                                                )
-                                            },
-                                            leadingIcon = {
-                                                Icon(Icons.Rounded.FontDownload, contentDescription = null)
-                                            },
-                                            onClick = {
-                                                showPackMenu = false
-                                                showAddFontDialog = true
-                                            }
-                                        )
-                                        DropdownMenuItem(
-                                            text = {
-                                                Text(
                                                     stringResource(R.string.delete),
                                                     color = MaterialTheme.colorScheme.error
                                                 )
@@ -845,7 +1035,7 @@ fun MainAppNav(repository: StickerRepository) {
                             onPackClick = { pack ->
                                 audioPlayer.stop()
                                 isFabMenuExpanded = false
-                                selectedPack = pack
+                                selectedPackId = pack.identifier
                             },
                             onRenamePackClick = { pack -> packToRename = pack },
                             onDeletePackClick = { pack -> packToDelete = pack },
@@ -859,7 +1049,6 @@ fun MainAppNav(repository: StickerRepository) {
                             pack = currentPack,
                             playingStickerId = playingStickerId,
                             isAudioPlaying = isAudioPlaying,
-                            onRenamePackClick = { packToRename = currentPack },
                             onStickerClick = { sticker -> viewingSticker = sticker },
                             onToggleAudio = { sticker ->
                                 val audioPath = sticker.audioPath
@@ -867,7 +1056,7 @@ fun MainAppNav(repository: StickerRepository) {
                                     audioPlayer.togglePlay(
                                         stickerId = sticker.id,
                                         audioPath = audioPath,
-                                        loop = true
+                                        loop = false
                                     )
                                 }
                             },
@@ -951,11 +1140,14 @@ fun MainAppNav(repository: StickerRepository) {
     if (detailSticker != null && detailPack != null) {
         val isThisPlaying = isAudioPlaying && playingStickerId == detailSticker.id
         AlertDialog(
-            onDismissRequest = { viewingSticker = null },
+            onDismissRequest = {
+                audioPlayer.stop()
+                viewingSticker = null
+            },
             title = {
                 Text(
                     text = stringResource(R.string.sticker_detail_title),
-                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold)
+                    style = MaterialTheme.typography.headlineSmall
                 )
             },
             text = {
@@ -985,7 +1177,8 @@ fun MainAppNav(repository: StickerRepository) {
                                 R.string.sticker_preview_desc,
                                 detailSticker.emojis.joinToString(" ")
                             ),
-                            cacheBustToken = detailPack.imageDataVersion,
+                            cacheBustToken = 0L,
+                            itemVersionToken = null,
                             errorLabel = stringResource(R.string.sticker_load_failed),
                             clipShape = previewInnerShape,
                             modifier = Modifier.fillMaxSize()
@@ -1061,7 +1254,7 @@ fun MainAppNav(repository: StickerRepository) {
                                 audioPlayer.togglePlay(
                                     stickerId = detailSticker.id,
                                     audioPath = detailSticker.audioPath,
-                                    loop = true
+                                    loop = false
                                 )
                             },
                             shape = RoundedCornerShape(12.dp)
@@ -1073,9 +1266,8 @@ fun MainAppNav(repository: StickerRepository) {
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             val durText = if (detailSticker.audioDurationMs > 0L) {
-                                String.format(
-                                    Locale.US,
-                                    "%.1fs",
+                                stringResource(
+                                    R.string.sticker_audio_duration_format,
                                     detailSticker.audioDurationMs / 1000f
                                 )
                             } else {
@@ -1098,7 +1290,10 @@ fun MainAppNav(repository: StickerRepository) {
             },
             confirmButton = {
                 Button(
-                    onClick = { viewingSticker = null },
+                    onClick = {
+                        audioPlayer.stop()
+                        viewingSticker = null
+                    },
                     shape = RoundedCornerShape(12.dp)
                 ) {
                     Text(stringResource(R.string.close))
@@ -1107,6 +1302,7 @@ fun MainAppNav(repository: StickerRepository) {
             dismissButton = {
                 TextButton(
                     onClick = {
+                        audioPlayer.stop()
                         stickerToDelete = detailPack.identifier to detailSticker.id
                         viewingSticker = null
                     },
@@ -1143,7 +1339,10 @@ fun MainAppNav(repository: StickerRepository) {
                     }
                     result
                         .onSuccess { updatedPack ->
-                            selectedPack = updatedPack
+                            packs = packs.map {
+                                if (it.identifier == updatedPack.identifier) updatedPack else it
+                            }
+                            selectedPackId = updatedPack.identifier
                             refresh()
                             snackbarHostState.showSnackbar(
                                 context.getString(R.string.delete_sticker_success)
@@ -1181,8 +1380,8 @@ fun MainAppNav(repository: StickerRepository) {
                     }
                     result
                         .onSuccess { updatedPack ->
-                            if (selectedPack?.identifier == updatedPack.identifier) {
-                                selectedPack = updatedPack
+                            packs = packs.map {
+                                if (it.identifier == updatedPack.identifier) updatedPack else it
                             }
                             packToRename = null
                             refresh()
@@ -1220,8 +1419,8 @@ fun MainAppNav(repository: StickerRepository) {
                     }
                     result
                         .onSuccess {
-                            if (selectedPack?.identifier == pendingDeletePack.identifier) {
-                                selectedPack = null
+                            if (selectedPackId == pendingDeletePack.identifier) {
+                                selectedPackId = null
                             }
                             refresh()
                             snackbarHostState.showSnackbar(
@@ -1262,8 +1461,13 @@ fun MainAppNav(repository: StickerRepository) {
                             val pendingKind = createPackPendingKind
                             showCreatePackDialog = false
                             createPackPendingKind = null
+                            packs = if (packs.any { it.identifier == newPack.identifier }) {
+                                packs.map { if (it.identifier == newPack.identifier) newPack else it }
+                            } else {
+                                packs + newPack
+                            }
+                            selectedPackId = newPack.identifier
                             refresh()
-                            selectedPack = newPack
                             if (pendingKind != null) {
                                 requestPickForPack(newPack, pendingKind)
                             }
@@ -1303,7 +1507,7 @@ fun MainAppNav(repository: StickerRepository) {
                         Surface(
                             onClick = {
                                 packChooserKind = null
-                                selectedPack = pack
+                                selectedPackId = pack.identifier
                                 requestPickForPack(pack, chooserKind)
                             },
                             shape = MaterialTheme.shapes.medium,
@@ -1317,18 +1521,21 @@ fun MainAppNav(repository: StickerRepository) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = pack.name,
-                                        style = MaterialTheme.typography.titleSmall.copy(
-                                            fontWeight = FontWeight.SemiBold
-                                        )
+                                        style = MaterialTheme.typography.titleSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
                                         text = stringResource(
-                                            R.string.pack_count_with_type_format,
+                                            R.string.pack_count_with_type_max_format,
                                             pack.stickers.size,
+                                            StickerRepository.MAX_STICKERS_PER_PACK,
                                             stringResource(typeMeta.labelResId)
                                         ),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        style = MaterialTheme.typography.bodySmall.tabular(),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                                 Icon(
@@ -1401,9 +1608,9 @@ fun MainAppNav(repository: StickerRepository) {
                                 )
                                 Text(
                                     text = target.label,
-                                    style = MaterialTheme.typography.titleSmall.copy(
-                                        fontWeight = FontWeight.SemiBold
-                                    )
+                                    style = MaterialTheme.typography.titleSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -1424,14 +1631,6 @@ fun MainAppNav(repository: StickerRepository) {
             },
             shape = MaterialTheme.shapes.extraLarge,
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-        )
-    }
-
-    // Custom Fonts Dialog
-    if (showAddFontDialog) {
-        AddFontDialog(
-            repository = repository,
-            onDismiss = { showAddFontDialog = false }
         )
     }
 
@@ -1525,7 +1724,7 @@ fun HomeScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(32.dp),
+                    .padding(start = 32.dp, end = 32.dp, top = 32.dp, bottom = 104.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Column(
@@ -1550,9 +1749,7 @@ fun HomeScreen(
                     }
                     Text(
                         text = stringResource(R.string.home_empty_title),
-                        style = MaterialTheme.typography.headlineSmall.copy(
-                            fontWeight = FontWeight.Bold
-                        ),
+                        style = MaterialTheme.typography.headlineSmall,
                         textAlign = TextAlign.Center
                     )
                     Text(
@@ -1631,6 +1828,7 @@ private fun PackCard(
     val readyForWa = pack.stickers.size in StickerRepository.MIN_STICKERS_PER_PACK..StickerRepository.MAX_STICKERS_PER_PACK
     val thumbShape = RoundedCornerShape(8.dp)
     val thumbInnerShape = RoundedCornerShape(7.dp)
+    var showCardMenu by remember { mutableStateOf(false) }
 
     ElevatedCard(
         onClick = onClick,
@@ -1686,7 +1884,7 @@ private fun PackCard(
                     ) {
                         Text(
                             text = pack.name,
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            style = MaterialTheme.typography.titleMedium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -1699,28 +1897,48 @@ private fun PackCard(
                         )
                     }
 
-                    IconButton(
-                        onClick = onRenameClick,
-                        modifier = Modifier.size(38.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Edit,
-                            contentDescription = stringResource(R.string.rename_pack),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(19.dp)
-                        )
-                    }
-
-                    IconButton(
-                        onClick = onDeleteClick,
-                        modifier = Modifier.size(38.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Delete,
-                            contentDescription = stringResource(R.string.delete),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(19.dp)
-                        )
+                    Box {
+                        IconButton(onClick = { showCardMenu = true }) {
+                            Icon(
+                                imageVector = Icons.Rounded.MoreVert,
+                                contentDescription = stringResource(R.string.pack_more_options_desc),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showCardMenu,
+                            onDismissRequest = { showCardMenu = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.rename_pack)) },
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.Edit, contentDescription = null)
+                                },
+                                onClick = {
+                                    showCardMenu = false
+                                    onRenameClick()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        stringResource(R.string.delete),
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Rounded.Delete,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.error
+                                    )
+                                },
+                                onClick = {
+                                    showCardMenu = false
+                                    onDeleteClick()
+                                }
+                            )
+                        }
                     }
                 }
 
@@ -1729,7 +1947,11 @@ private fun PackCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     PackMetaBadge(
-                        text = stringResource(R.string.pack_count_format, pack.stickers.size),
+                        text = stringResource(
+                            R.string.pack_count_max_format,
+                            pack.stickers.size,
+                            StickerRepository.MAX_STICKERS_PER_PACK
+                        ),
                         containerColor = if (readyForWa) {
                             MaterialTheme.colorScheme.primaryContainer
                         } else {
@@ -1739,7 +1961,8 @@ private fun PackCard(
                             MaterialTheme.colorScheme.onPrimaryContainer
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
-                        }
+                        },
+                        textStyle = MaterialTheme.typography.labelSmall.tabular()
                     )
                     PackTypeBadge(typeMeta = typeMeta)
                     if (hasAnyAudio) {
@@ -1761,7 +1984,6 @@ fun PackDetailScreen(
     pack: StickerPack,
     playingStickerId: String?,
     isAudioPlaying: Boolean,
-    onRenamePackClick: () -> Unit,
     onStickerClick: (StickerItem) -> Unit,
     onToggleAudio: (StickerItem) -> Unit,
     onDeleteStickerClick: (String) -> Unit
@@ -1846,9 +2068,14 @@ fun PackDetailScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         PackMetaBadge(
-                            text = stringResource(R.string.pack_count_format, pack.stickers.size),
+                            text = stringResource(
+                                R.string.pack_count_max_format,
+                                pack.stickers.size,
+                                StickerRepository.MAX_STICKERS_PER_PACK
+                            ),
                             containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            textStyle = MaterialTheme.typography.labelSmall.tabular()
                         )
                         PackTypeBadge(typeMeta = typeMeta)
                         if (audioCount > 0) {
@@ -1856,7 +2083,8 @@ fun PackDetailScreen(
                                 text = stringResource(R.string.pack_audio_count_format, audioCount),
                                 containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                                 contentColor = MaterialTheme.colorScheme.onSurface,
-                                icon = Icons.AutoMirrored.Rounded.VolumeUp
+                                icon = Icons.AutoMirrored.Rounded.VolumeUp,
+                                textStyle = MaterialTheme.typography.labelSmall.tabular()
                             )
                         }
                     }
@@ -1870,17 +2098,6 @@ fun PackDetailScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                IconButton(
-                    onClick = onRenamePackClick,
-                    modifier = Modifier.size(36.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Edit,
-                        contentDescription = stringResource(R.string.rename_pack),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(19.dp)
-                    )
-                }
             }
         }
 
@@ -1889,7 +2106,7 @@ fun PackDetailScreen(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .padding(bottom = 80.dp),
+                    .padding(bottom = 88.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Column(
@@ -1900,11 +2117,12 @@ fun PackDetailScreen(
                         imageVector = Icons.Rounded.Collections,
                         contentDescription = null,
                         modifier = Modifier.size(48.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
                         text = stringResource(R.string.pack_empty_title),
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
+                        style = MaterialTheme.typography.titleMedium,
+                        textAlign = TextAlign.Center
                     )
                     Text(
                         text = stringResource(R.string.pack_empty_subtitle),
@@ -1931,6 +2149,15 @@ fun PackDetailScreen(
                 ) { sticker ->
                     val hasAudio = sticker.hasAudio && !sticker.audioPath.isNullOrBlank()
                     val isThisPlaying = hasAudio && isAudioPlaying && playingStickerId == sticker.id
+                    val emojiText = remember(sticker.emojis) {
+                        sticker.emojis.joinToString(" ")
+                    }
+                    val deleteDesc = stringResource(R.string.delete)
+                    val audioDesc = if (isThisPlaying) {
+                        stringResource(R.string.audio_mute_desc)
+                    } else {
+                        stringResource(R.string.audio_unmute_desc)
+                    }
 
                     Surface(
                         onClick = { onStickerClick(sticker) },
@@ -1950,9 +2177,10 @@ fun PackDetailScreen(
                                 filePath = sticker.filePath,
                                 contentDescription = stringResource(
                                     R.string.sticker_item_desc,
-                                    sticker.emojis.joinToString(" ")
+                                    emojiText
                                 ),
-                                cacheBustToken = pack.imageDataVersion,
+                                cacheBustToken = 0L,
+                                itemVersionToken = null,
                                 errorLabel = stringResource(R.string.sticker_load_failed),
                                 clipShape = cellInnerShape,
                                 modifier = Modifier
@@ -1960,11 +2188,15 @@ fun PackDetailScreen(
                                     .padding(1.dp)
                             )
 
-                            // Compact corner delete icon with comfortable touch region
+                            // Compact corner delete icon with generous non-colliding tap region
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.TopEnd)
-                                    .size(36.dp)
+                                    .size(42.dp)
+                                    .semantics {
+                                        role = Role.Button
+                                        contentDescription = deleteDesc
+                                    }
                                     .clickable { onDeleteStickerClick(sticker.id) },
                                 contentAlignment = Alignment.TopEnd
                             ) {
@@ -1983,14 +2215,14 @@ fun PackDetailScreen(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Delete,
-                                        contentDescription = stringResource(R.string.delete),
+                                        contentDescription = null,
                                         tint = Color.White,
                                         modifier = Modifier.size(14.dp)
                                     )
                                 }
                             }
 
-                            // Compact animated badge
+                            // Compact animated icon badge
                             if (sticker.isAnimated) {
                                 Surface(
                                     modifier = Modifier
@@ -2000,26 +2232,33 @@ fun PackDetailScreen(
                                     color = Color.Black.copy(alpha = 0.62f),
                                     border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.24f))
                                 ) {
-                                    Text(
-                                        text = stringResource(R.string.sticker_anim_badge),
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontSize = 9.sp,
-                                            lineHeight = 11.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            letterSpacing = 0.3.sp
-                                        ),
-                                        color = Color.White,
-                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                    Icon(
+                                        imageVector = Icons.Rounded.AutoAwesomeMotion,
+                                        contentDescription = stringResource(R.string.pack_type_animated),
+                                        tint = Color.White,
+                                        modifier = Modifier
+                                            .padding(4.dp)
+                                            .size(12.dp)
                                     )
                                 }
                             }
 
-                            // Compact audio preview button
+                            // Compact audio preview toggle (default muted VolumeOff <-> VolumeUp)
                             if (hasAudio) {
-                                FilledTonalIconButton(
-                                    onClick = { onToggleAudio(sticker) },
-                                    colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                        containerColor = if (isThisPlaying) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .size(42.dp)
+                                        .semantics {
+                                            role = Role.Button
+                                            contentDescription = audioDesc
+                                        }
+                                        .clickable { onToggleAudio(sticker) },
+                                    contentAlignment = Alignment.BottomEnd
+                                ) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = if (isThisPlaying) {
                                             MaterialTheme.colorScheme.primary
                                         } else {
                                             Color.Black.copy(alpha = 0.62f)
@@ -2028,26 +2267,23 @@ fun PackDetailScreen(
                                             MaterialTheme.colorScheme.onPrimary
                                         } else {
                                             Color.White
+                                        },
+                                        modifier = Modifier
+                                            .padding(4.dp)
+                                            .size(28.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = if (isThisPlaying) {
+                                                    Icons.AutoMirrored.Rounded.VolumeUp
+                                                } else {
+                                                    Icons.AutoMirrored.Rounded.VolumeOff
+                                                },
+                                                contentDescription = null,
+                                                modifier = Modifier.size(15.dp)
+                                            )
                                         }
-                                    ),
-                                    modifier = Modifier
-                                        .align(Alignment.BottomEnd)
-                                        .padding(4.dp)
-                                        .size(26.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = if (isThisPlaying) {
-                                            Icons.Rounded.Stop
-                                        } else {
-                                            Icons.AutoMirrored.Rounded.VolumeUp
-                                        },
-                                        contentDescription = if (isThisPlaying) {
-                                            stringResource(R.string.sticker_audio_stop_desc)
-                                        } else {
-                                            stringResource(R.string.sticker_audio_play_desc)
-                                        },
-                                        modifier = Modifier.size(14.dp)
-                                    )
+                                    }
                                 }
                             }
                         }
@@ -2085,7 +2321,7 @@ fun CreatePackDialog(
         title = {
             Text(
                 text = stringResource(R.string.create_pack_title),
-                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold)
+                style = MaterialTheme.typography.headlineSmall
             )
         },
         text = {
@@ -2121,6 +2357,7 @@ fun CreatePackDialog(
                                     trimmedName.length,
                                     StickerRepository.MAX_PACK_NAME_LENGTH
                                 ),
+                                style = MaterialTheme.typography.bodySmall.tabular(),
                                 color = if (trimmedName.length > StickerRepository.MAX_PACK_NAME_LENGTH) {
                                     MaterialTheme.colorScheme.error
                                 } else {
@@ -2148,11 +2385,6 @@ fun CreatePackDialog(
                         }
                     ),
                     modifier = Modifier.fillMaxWidth()
-                )
-                Text(
-                    text = stringResource(R.string.create_pack_subtitle),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         },
@@ -2183,175 +2415,12 @@ fun CreatePackDialog(
     )
 }
 
-@Composable
-fun AddFontDialog(
-    repository: StickerRepository,
-    onDismiss: () -> Unit
-) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var fonts by remember { mutableStateOf<List<File>>(emptyList()) }
-    var isImporting by remember { mutableStateOf(false) }
-    var importError by remember { mutableStateOf<String?>(null) }
-    var importSuccess by remember { mutableStateOf<String?>(null) }
-
-    LaunchedEffect(repository) {
-        fonts = withContext(Dispatchers.IO) {
-            repository.getCustomFonts()
-        }
-    }
-
-    val fontLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent()
-    ) { uri: Uri? ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        importError = null
-        importSuccess = null
-        isImporting = true
-
-        scope.launch {
-            val outcome = withContext(Dispatchers.IO) {
-                val displayName = resolveDocumentDisplayName(context, uri)
-                if (displayName.isNullOrBlank()) {
-                    return@withContext Triple(
-                        null as List<File>?,
-                        context.getString(R.string.font_name_unreadable),
-                        null as String?
-                    )
-                }
-                val ext = displayName.substringAfterLast('.', "").lowercase(Locale.ROOT)
-                if (ext != "ttf" && ext != "otf") {
-                    return@withContext Triple(
-                        null,
-                        context.getString(R.string.font_format_unsupported, displayName),
-                        null
-                    )
-                }
-
-                try {
-                    val stream = context.contentResolver.openInputStream(uri)
-                        ?: return@withContext Triple(
-                            null,
-                            context.getString(R.string.font_open_failed),
-                            null
-                        )
-                    repository.saveImportedFont(displayName, stream).fold(
-                        onSuccess = { savedFile ->
-                            Triple(
-                                repository.getCustomFonts(),
-                                null,
-                                context.getString(R.string.text_font_imported, savedFile.name)
-                            )
-                        },
-                        onFailure = { err ->
-                            Log.e(TAG, "Font import failed for '$displayName'", err)
-                            Triple(
-                                null,
-                                err.message ?: context.getString(R.string.font_save_failed),
-                                null
-                            )
-                        }
-                    )
-                } catch (e: Exception) {
-                    Log.e(TAG, "Unexpected font import error for $uri", e)
-                    Triple(
-                        null,
-                        e.message ?: context.getString(R.string.font_read_failed),
-                        null
-                    )
-                }
-            }
-            isImporting = false
-            val (updatedFonts, err, ok) = outcome
-            if (updatedFonts != null) fonts = updatedFonts
-            importError = err
-            importSuccess = ok
-        }
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text(
-                text = stringResource(R.string.custom_fonts_title),
-                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold)
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                FilledTonalButton(
-                    onClick = { fontLauncher.launch("*/*") },
-                    enabled = !isImporting,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    if (isImporting) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp
-                        )
-                    } else {
-                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    }
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(stringResource(R.string.custom_fonts_import_button))
-                }
-
-                if (importError != null) {
-                    Text(
-                        text = importError!!,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error
-                    )
-                }
-                if (importSuccess != null) {
-                    Text(
-                        text = importSuccess!!,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-
-                Text(
-                    text = stringResource(R.string.custom_fonts_installed_format, fonts.size),
-                    style = MaterialTheme.typography.labelLarge
-                )
-                if (fonts.isEmpty()) {
-                    Text(
-                        text = stringResource(R.string.custom_fonts_empty),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                } else {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 180.dp)
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        fonts.forEach { font ->
-                            Text(
-                                text = "• ${font.name}",
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = onDismiss,
-                shape = RoundedCornerShape(12.dp)
-            ) {
-                Text(stringResource(R.string.close))
-            }
-        },
-        shape = MaterialTheme.shapes.extraLarge,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-    )
-}
+private data class ResetOutcome(
+    val ok: Boolean,
+    val packs: List<StickerPack>,
+    val fonts: List<File>,
+    val usage: StorageUsage
+)
 
 private suspend fun probeVideoDurationMs(context: Context, uri: Uri): Result<Long> =
     withContext(Dispatchers.IO) {

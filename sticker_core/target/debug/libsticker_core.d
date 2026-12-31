@@ -1,1 +1,0 @@
-D:\project_dewanto\android_app\StickerMe\sticker_core\target\debug\libsticker_core.rlib: D:\project_dewanto\android_app\StickerMe\sticker_core\build.rs D:\project_dewanto\android_app\StickerMe\sticker_core\src\lib.rs D:\project_dewanto\android_app\StickerMe\sticker_core\src/sticker_core.udl

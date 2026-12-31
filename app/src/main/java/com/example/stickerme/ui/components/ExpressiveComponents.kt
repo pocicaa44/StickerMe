@@ -34,12 +34,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.stickerme.R
 import com.example.stickerme.data.StickerRepository
+import com.example.stickerme.ui.theme.tabular
 
 /**
  * Material 3 Expressive validation / error AlertDialog supporting either a plain message or
@@ -70,7 +73,7 @@ fun ExpressiveValidationAlertDialog(
         title = {
             Text(
                 text = title,
-                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold)
+                style = MaterialTheme.typography.headlineSmall
             )
         },
         text = {
@@ -148,7 +151,7 @@ fun ExpressiveConfirmDialog(
         title = {
             Text(
                 text = title,
-                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold)
+                style = MaterialTheme.typography.headlineSmall
             )
         },
         text = {
@@ -193,7 +196,8 @@ fun PackMetaBadge(
     containerColor: Color,
     contentColor: Color,
     modifier: Modifier = Modifier,
-    icon: ImageVector? = null
+    icon: ImageVector? = null,
+    textStyle: TextStyle = MaterialTheme.typography.labelSmall
 ) {
     Surface(
         modifier = modifier,
@@ -216,9 +220,10 @@ fun PackMetaBadge(
             }
             Text(
                 text = text,
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                style = textStyle,
                 color = contentColor,
-                maxLines = 1
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -259,8 +264,8 @@ fun RenamePackDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
-                text = stringResource(R.string.rename_pack_title),
-                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold)
+                text = stringResource(R.string.rename_pack),
+                style = MaterialTheme.typography.headlineSmall
             )
         },
         text = {
@@ -298,6 +303,7 @@ fun RenamePackDialog(
                                 trimmed.length,
                                 StickerRepository.MAX_PACK_NAME_LENGTH
                             ),
+                            style = MaterialTheme.typography.bodySmall.tabular(),
                             color = if (trimmed.length > StickerRepository.MAX_PACK_NAME_LENGTH) {
                                 MaterialTheme.colorScheme.error
                             } else {

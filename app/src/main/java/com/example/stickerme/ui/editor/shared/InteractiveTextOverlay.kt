@@ -225,7 +225,15 @@ fun InteractiveTextOverlay(
                             val hitRight = max(bounds.right, bounds.cx + halfMin) + textHitPaddingPx
                             val hitTop = min(bounds.top, bounds.cy - halfMin) - textHitPaddingPx
                             val hitBottom = max(bounds.bottom, bounds.cy + halfMin) + textHitPaddingPx
-                            boxLocalDown.x in hitLeft..hitRight && boxLocalDown.y in hitTop..hitBottom
+                            val isSelectedLayer = layer.id == currentSelectedId
+                            val effectiveLeft = if (isSelectedLayer) hitLeft else max(hitLeft, 0f)
+                            val effectiveRight = if (isSelectedLayer) hitRight else min(hitRight, curBoxSize)
+                            val effectiveTop = if (isSelectedLayer) hitTop else max(hitTop, 0f)
+                            val effectiveBottom = if (isSelectedLayer) hitBottom else min(hitBottom, curBoxSize)
+                            effectiveLeft <= effectiveRight &&
+                                effectiveTop <= effectiveBottom &&
+                                boxLocalDown.x in effectiveLeft..effectiveRight &&
+                                boxLocalDown.y in effectiveTop..effectiveBottom
                         }
                         if (hit != null) {
                             mode = GestureMode.TEXT_DRAG
@@ -432,9 +440,10 @@ fun InteractiveTextOverlay(
             val nativeCanvas = drawContext.canvas.nativeCanvas
             nativeCanvas.save()
             try {
-                // Intentionally unclipped to the 1:1 box so enlarged text overflows freely in preview.
-                // Final 512x512 export still crops naturally at the Bitmap bounds for WYSIWYG parity.
                 nativeCanvas.translate(boxLeftPx, boxTopPx)
+                // Clip strictly to the 1:1 active box so overflowing text, strokes, and shadows
+                // never bleed onto the dark outer area and match the 512x512 export bounds.
+                nativeCanvas.clipRect(0f, 0f, boxSizePx, boxSizePx)
                 StickerTextRenderer.drawLayersToCanvas(
                     canvas = nativeCanvas,
                     layers = layers,

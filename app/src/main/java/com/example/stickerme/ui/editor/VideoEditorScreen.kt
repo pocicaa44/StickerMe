@@ -2,7 +2,6 @@ package com.example.stickerme.ui.editor
 
 import android.content.ActivityNotFoundException
 import android.content.Context
-import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.SystemClock
@@ -72,8 +71,10 @@ import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -148,11 +149,13 @@ import com.example.stickerme.ui.editor.shared.EditorToolsDock
 import com.example.stickerme.ui.editor.shared.SharedCropViewport
 import com.example.stickerme.ui.editor.shared.rememberCropViewportState
 import com.example.stickerme.utils.DurationValidator
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import java.util.Locale
 import java.util.UUID
@@ -537,14 +540,6 @@ fun VideoEditorScreen(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
-        try {
-            context.contentResolver.takePersistableUriPermission(
-                uri,
-                Intent.FLAG_GRANT_READ_URI_PERMISSION
-            )
-        } catch (e: SecurityException) {
-            Log.d(VIDEO_EDITOR_TAG, "Persistable read grant unavailable for $uri: ${e.message}")
-        }
         stopCustomAudioPreview()
         scope.launch {
             val inspectResult = withContext(Dispatchers.IO) {
@@ -608,7 +603,7 @@ fun VideoEditorScreen(
         }
     }
 
-    // Font import launcher (.ttf / .otf preserved via repository.saveImportedFont)
+    // Font import launcher (.ttf / .otf validated & stored atomically via repository.saveImportedFont)
     val fontPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { fontUri: Uri? ->
@@ -616,14 +611,35 @@ fun VideoEditorScreen(
         scope.launch {
             val result = withContext(Dispatchers.IO) {
                 try {
-                    val displayName = resolveDocumentDisplayName(context, fontUri) ?: "custom_font.ttf"
+                    val displayName = resolveDocumentDisplayName(context, fontUri)
+                        ?.substringAfterLast('/')
+                        ?.trim()
+                        ?.takeIf { it.isNotEmpty() }
+                        ?: return@withContext Result.failure<File>(
+                            IllegalArgumentException(context.getString(R.string.font_name_unreadable))
+                        )
+                    if (!StickerRepository.isSupportedFontExtension(displayName)) {
+                        return@withContext Result.failure<File>(
+                            IllegalArgumentException(context.getString(R.string.font_invalid_message))
+                        )
+                    }
                     val stream = context.contentResolver.openInputStream(fontUri)
                         ?: return@withContext Result.failure<File>(
                             IllegalStateException(context.getString(R.string.font_open_failed))
                         )
                     stream.use { input ->
                         repository.saveImportedFont(displayName, input)
+                    }.recoverCatching { err ->
+                        if (err is IllegalArgumentException) {
+                            throw IllegalArgumentException(
+                                context.getString(R.string.font_invalid_message),
+                                err
+                            )
+                        }
+                        throw err
                     }
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     Log.e(VIDEO_EDITOR_TAG, "Font import failed: ${e.message}", e)
                     Result.failure(e)
@@ -643,7 +659,7 @@ fun VideoEditorScreen(
                 onFailure = { err ->
                     errorDialogTitle = context.getString(R.string.text_font_import_failed)
                     errorDialogMessage = err.localizedMessage
-                        ?: context.getString(R.string.text_font_import_failed_message)
+                        ?: context.getString(R.string.font_invalid_message)
                 }
             )
         }
@@ -675,6 +691,29 @@ fun VideoEditorScreen(
         }
     }
 
+    val deleteLayerWithUndo: (TextLayerState) -> Unit = { layer ->
+        val removeIndex = textLayers.indexOfFirst { it.id == layer.id }
+        if (removeIndex >= 0) {
+            val snapshot = layer.copyState(newId = layer.id)
+            textLayers.removeAt(removeIndex)
+            if (activeLayerId == layer.id) activeLayerId = null
+            isDraggingText = false
+            scope.launch {
+                snackbarHostState.currentSnackbarData?.dismiss()
+                val action = snackbarHostState.showSnackbar(
+                    message = context.getString(R.string.text_layer_deleted),
+                    actionLabel = context.getString(R.string.undo),
+                    duration = SnackbarDuration.Short
+                )
+                if (action == SnackbarResult.ActionPerformed && textLayers.none { it.id == snapshot.id }) {
+                    val insertAt = removeIndex.coerceIn(0, textLayers.size)
+                    textLayers.add(insertAt, snapshot)
+                    activeLayerId = snapshot.id
+                }
+            }
+        }
+    }
+
     val performSave: () -> Unit = {
         val meta = metadata
         if (!isSaving && meta != null) {
@@ -685,7 +724,9 @@ fun VideoEditorScreen(
             exoPlayer?.playWhenReady = false
             stopCustomAudioPreview()
 
-            val snapshotLayers = textLayers.map { it.copyState(it.id) }
+            val snapshotLayers = textLayers
+                .filter { it.text.isNotBlank() }
+                .map { it.copyState(it.id) }
             val snapshotCrop = viewportState.computeNormalizedCropRect()
             val snapshotStart = trimStartMs
             val snapshotEnd = trimEndMs
@@ -792,13 +833,17 @@ fun VideoEditorScreen(
         typefaceLabel = stringResource(R.string.text_typeface),
         systemDefaultFont = stringResource(R.string.text_system_default),
         importFont = stringResource(R.string.text_import_font),
+        importFontHint = stringResource(R.string.text_import_font_hint),
         textColorLabel = stringResource(R.string.text_color_label),
         borderThicknessLabel = stringResource(R.string.text_outline_width),
         borderThicknessFormat = stringResource(R.string.text_px_format),
         borderColorLabel = stringResource(R.string.text_outline_color),
         dropShadowTitle = stringResource(R.string.text_drop_shadow),
         dropShadowSubtitle = stringResource(R.string.text_drop_shadow_subtitle),
-        letterSpacingLabel = stringResource(R.string.text_letter_spacing)
+        letterSpacingLabel = stringResource(R.string.text_letter_spacing),
+        letterSpacingFormat = stringResource(R.string.text_em_format),
+        textScaleLabel = stringResource(R.string.text_size),
+        textScaleFormat = stringResource(R.string.text_scale_format)
     )
 
     val audioTrimmerRangeFormat = stringResource(
@@ -862,15 +907,15 @@ fun VideoEditorScreen(
     )
 
     Scaffold(
-        containerColor = Color.Black,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Color(0xFF101014),
-                    titleContentColor = Color.White,
-                    navigationIconContentColor = Color.White,
-                    actionIconContentColor = Color.White
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    titleContentColor = MaterialTheme.colorScheme.onSurface,
+                    navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
+                    actionIconContentColor = MaterialTheme.colorScheme.onSurface
                 ),
                 navigationIcon = {
                     IconButton(onClick = onCancel, enabled = !isSaving) {
@@ -915,8 +960,9 @@ fun VideoEditorScreen(
                     ) {
                         val iconTint = when {
                             isAudioActive -> MaterialTheme.colorScheme.primary
-                            !hasAudioTrack && customAudioClip == null -> Color.White.copy(alpha = 0.35f)
-                            else -> Color.White.copy(alpha = 0.72f)
+                            !hasAudioTrack && customAudioClip == null ->
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
                         }
                         Icon(
                             imageVector = when (audioMode) {
@@ -929,7 +975,11 @@ fun VideoEditorScreen(
                                 VideoAudioMode.NONE -> Icons.AutoMirrored.Rounded.VolumeOff
                             },
                             contentDescription = stringResource(
-                                if (isAudioActive) R.string.audio_status_on else R.string.audio_source_none
+                                when {
+                                    isAudioActive -> R.string.audio_mute_desc
+                                    !hasAudioTrack && customAudioClip == null -> R.string.audio_no_track_video
+                                    else -> R.string.audio_unmute_desc
+                                }
                             ),
                             tint = iconTint
                         )
@@ -989,7 +1039,7 @@ fun VideoEditorScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .background(Color.Black)
+                .background(MaterialTheme.colorScheme.surfaceContainerLow)
         ) {
             val previewMaxHeight = maxWidth
             val showToolsDock = activeLayer == null || isDraggingText
@@ -997,9 +1047,7 @@ fun VideoEditorScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(
-                        if (showToolsDock) MaterialTheme.colorScheme.surfaceContainerLow else Color.Black
-                    )
+                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
             ) {
                 // 1. Shared uncropped 1:1 viewport preview anchored tightly at the top (shrinks cleanly when dock is tall)
                 Box(
@@ -1016,10 +1064,7 @@ fun VideoEditorScreen(
                             layers = textLayers,
                             selectedLayerId = activeLayerId,
                             onSelectLayer = { activeLayerId = it },
-                            onDeleteLayer = { layer ->
-                                textLayers.removeAll { it.id == layer.id }
-                                if (activeLayerId == layer.id) activeLayerId = null
-                            },
+                            onDeleteLayer = deleteLayerWithUndo,
                             onDraggingTextChanged = { isDraggingText = it },
                             deleteZoneBottomPadding = 16.dp,
                             dragToDeleteLabel = stringResource(R.string.text_drag_to_delete),
@@ -1089,7 +1134,6 @@ fun VideoEditorScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(8.dp)
-                            .background(Color.Black)
                     )
                     EditorToolsDock(
                         tools = toolItems,
@@ -1340,10 +1384,7 @@ fun VideoEditorScreen(
                 isDraggingText = isDraggingText,
                 availableFonts = availableFonts,
                 onImportFontClick = launchFontPicker,
-                onDeleteLayer = { layer ->
-                    textLayers.removeAll { it.id == layer.id }
-                    if (activeLayerId == layer.id) activeLayerId = null
-                },
+                onDeleteLayer = deleteLayerWithUndo,
                 onDismiss = { activeLayerId = null },
                 labels = textPanelLabels,
                 modifier = Modifier.align(Alignment.BottomCenter)
@@ -1683,7 +1724,7 @@ private fun TrimToolWorkspace(
                 }
 
                 Text(
-                    text = "00:00",
+                    text = stringResource(R.string.time_zero),
                     style = MaterialTheme.typography.labelSmall,
                     color = colorScheme.onSurfaceVariant,
                     fontSize = 10.sp
@@ -2742,10 +2783,27 @@ private suspend fun executeVideoStickerSave(
         )
     }
 
+    val pack = repository.getPackById(packId)
+        ?: return@withContext Result.failure(
+            NoSuchElementException(context.getString(R.string.pack_not_found))
+        )
+    if (pack.stickers.size >= StickerRepository.MAX_STICKERS_PER_PACK) {
+        return@withContext Result.failure(
+            IllegalStateException(
+                context.getString(
+                    R.string.pack_full_message,
+                    pack.name,
+                    StickerRepository.MAX_STICKERS_PER_PACK
+                )
+            )
+        )
+    }
+
     val stickerId = UUID.randomUUID().toString()
     val workDir = File(context.cacheDir, "video_export_$stickerId")
     val framesDir = File(workDir, "frames")
     val overlayFile = File(workDir, "overlay.png")
+    val tempAudioFile = File(workDir, "audio.m4a")
 
     var outStickerFile: File? = null
     var outAudioFile: File? = null
@@ -2826,24 +2884,25 @@ private suspend fun executeVideoStickerSave(
                 endMs = audioEndMs,
                 videoDurationMs = audioSourceDurationMs
             )
-            val audioFile = repository.allocateAudioFile(packId, stickerId, "m4a")
-            outAudioFile = audioFile
             val trimAudioResult = StickerAudioProcessor.extractTrimmedAudio(
                 context = context,
                 uri = audioSourceUri,
-                outFile = audioFile,
+                outFile = tempAudioFile,
                 startMs = clampedAudio.startMs,
                 endMs = clampedAudio.endMs
             ).getOrThrow()
 
-            val nativeAudioCheck = StickerCoreBridge.validateSoundFile(audioFile.absolutePath)
+            val nativeAudioCheck = StickerCoreBridge.validateSoundFile(tempAudioFile.absolutePath)
             if (!nativeAudioCheck.ok) {
                 throw IllegalStateException(
                     nativeAudioCheck.errorMessage ?: context.getString(R.string.audio_validation_failed)
                 )
             }
-            validAudioPath = trimAudioResult.file.absolutePath
-            audioDurationMs = trimAudioResult.durationMs
+            val audioFile = repository.allocateAudioFile(packId, stickerId, "m4a")
+            copyFileAtomically(tempAudioFile, audioFile)
+            outAudioFile = audioFile
+            validAudioPath = audioFile.absolutePath
+            audioDurationMs = min(trimAudioResult.durationMs, DurationValidator.MAX_TRIM_DURATION_MS)
             Log.d(
                 VIDEO_EDITOR_TAG,
                 "Saved sound sidecar: ${trimAudioResult.byteSize} B, ${audioDurationMs}ms, edts=${trimAudioResult.hasEditList}"
@@ -2915,6 +2974,9 @@ private suspend fun executeVideoStickerSave(
         )
         onProgress(1f, context.getString(R.string.done))
         Result.success(updatedPack)
+    } catch (e: CancellationException) {
+        cleanupPartial()
+        throw e
     } catch (e: SecurityException) {
         cleanupPartial()
         Log.e(VIDEO_EDITOR_TAG, "executeVideoStickerSave permission denied: ${e.message}", e)
@@ -2929,5 +2991,31 @@ private suspend fun executeVideoStickerSave(
         Result.failure(e)
     } finally {
         workDir.deleteRecursively()
+    }
+}
+
+private fun copyFileAtomically(source: File, target: File) {
+    val parent = target.parentFile ?: error("Missing parent directory for ${target.absolutePath}")
+    if (!parent.exists()) {
+        parent.mkdirs()
+    }
+    val tmpSibling = File(parent, "${target.name}.tmp")
+    try {
+        source.inputStream().use { input ->
+            FileOutputStream(tmpSibling).use { output ->
+                input.copyTo(output)
+                output.flush()
+            }
+        }
+        if (target.exists() && !target.delete()) {
+            Log.w(VIDEO_EDITOR_TAG, "Unable to delete existing audio target before replace: ${target.absolutePath}")
+        }
+        if (!tmpSibling.renameTo(target)) {
+            tmpSibling.copyTo(target, overwrite = true)
+            tmpSibling.delete()
+        }
+    } catch (e: Exception) {
+        tmpSibling.delete()
+        throw e
     }
 }

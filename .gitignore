@@ -300,4 +300,9 @@ fabric.properties
 
 !/gradle/wrapper/gradle-wrapper.jar
 
+# StickerMe local build artifacts and scratch outputs
+sticker_core/target/
+logcat_audit.txt
+scratch/
+
 # End of https://www.toptal.com/developers/gitignore/api/macos,linux,gradle,windows,android,androidstudio,java,kotlin

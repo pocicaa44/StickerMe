@@ -12,7 +12,7 @@ object WhatsAppExportValidator {
     private const val TAG = "WhatsAppExportValidator"
 
     const val MIN_STICKERS = 3
-    const val MAX_STICKERS = 30
+    const val MAX_STICKERS = StickerRepository.MAX_STICKERS_PER_PACK
     const val MAX_METADATA_LENGTH = 128
     const val STICKER_DIMENSION_PX = 512
     const val TRAY_DIMENSION_PX = 96

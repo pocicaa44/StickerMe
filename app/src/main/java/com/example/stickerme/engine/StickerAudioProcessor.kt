@@ -916,9 +916,12 @@ object StickerAudioProcessor {
                 )
             )
         } catch (e: Exception) {
-            tmpFile.delete()
             Log.e(TAG, "extractTrimmedAudio failed for ${source.label}: ${e.message}", e)
             Result.failure(e)
+        } finally {
+            if (tmpFile.exists()) {
+                tmpFile.delete()
+            }
         }
     }
 
@@ -1624,9 +1627,12 @@ object StickerAudioProcessor {
             Log.d(TAG, "Clean M4A remux verified: ${rawBytes.size} B -> ${file.length()} B (ftyp='M4A ', stco, 8B mdat, no meta/free/edts)")
             Result.success(Unit)
         } catch (e: Exception) {
-            cleanTmp.delete()
             Log.e(TAG, "remuxToCleanM4a failed for ${file.name}: ${e.message}", e)
             Result.failure(e)
+        } finally {
+            if (cleanTmp.exists()) {
+                cleanTmp.delete()
+            }
         }
     }
 

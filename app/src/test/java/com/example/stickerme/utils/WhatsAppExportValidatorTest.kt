@@ -92,6 +92,15 @@ class WhatsAppExportValidatorTest {
         assertFalse(resFew.isValid)
         assertTrue(resFew.errors.any { it.contains("minimum required is 3") })
 
+        assertEquals(30, StickerRepository.MAX_STICKERS_PER_PACK)
+        assertEquals(StickerRepository.MAX_STICKERS_PER_PACK, WhatsAppExportValidator.MAX_STICKERS)
+
+        val maxAllowed = tooFew.copy(
+            stickers = (1..30).map { StickerItem("$it", s.absolutePath) }.toMutableList()
+        )
+        val resMax = WhatsAppExportValidator.validatePack(maxAllowed)
+        assertTrue("Expected 30-sticker pack to be valid, got: ${resMax.errors}", resMax.isValid)
+
         val tooMany = tooFew.copy(
             stickers = (1..31).map { StickerItem("$it", s.absolutePath) }.toMutableList()
         )

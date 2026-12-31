@@ -119,6 +119,14 @@ class TypefaceCache {
         statCache.clear()
     }
 
+    /**
+     * Evicts all cached [Typeface] instances and file-stat entries (e.g. Reset All Data or `onTrimMemory`).
+     */
+    @Synchronized
+    fun clearCache() {
+        clear()
+    }
+
     private fun resolveFontFile(fontPath: String?, filesDir: File?): File? {
         if (fontPath.isNullOrBlank()) return null
         val direct = File(fontPath)
@@ -197,6 +205,13 @@ class TextLayoutCache(private val maxEntries: Int = 32) {
     fun clear() {
         entries.clear()
     }
+
+    /**
+     * Evicts all cached [StaticLayout] entries (e.g. Reset All Data or `onTrimMemory`).
+     */
+    fun clearCache() {
+        clear()
+    }
 }
 
 /**
@@ -209,8 +224,8 @@ class TextLayoutCache(private val maxEntries: Int = 32) {
  */
 object StickerTextRenderer {
     private const val TAG = "StickerTextRenderer"
-    private const val MAX_LAYOUT_WIDTH_PX = 16_384
-    private const val LAYOUT_WIDTH_SAFETY_PADDING_PX = 4L
+    internal const val MAX_LAYOUT_WIDTH_PX = 131_072
+    internal const val LAYOUT_WIDTH_SAFETY_PADDING_PX = 4L
     private const val SHADOW_RADIUS_512 = 6f
     private const val SHADOW_DY_512 = 3f
     private val SHADOW_COLOR = Color.argb(165, 0, 0, 0)
@@ -232,8 +247,14 @@ object StickerTextRenderer {
         density: Float = 0f
     ) {
         if (canvasSizePx <= 0f || !canvasSizePx.isFinite()) return
-        for (layer in layers) {
-            drawLayerToCanvas(canvas, layer, canvasSizePx, typefaceCache, filesDir, layoutCache, density)
+        canvas.save()
+        try {
+            canvas.clipRect(0f, 0f, canvasSizePx, canvasSizePx)
+            for (layer in layers) {
+                drawLayerToCanvas(canvas, layer, canvasSizePx, typefaceCache, filesDir, layoutCache, density)
+            }
+        } finally {
+            canvas.restore()
         }
     }
 
@@ -478,6 +499,23 @@ object StickerTextRenderer {
         return entry
     }
 
+    internal fun computeUnwrappedLayoutWidthPx(
+        fillDesiredWidth: Float,
+        strokeDesiredWidth: Float,
+        strokeWidthPx: Float
+    ): Int {
+        val safeFill = if (fillDesiredWidth.isFinite()) fillDesiredWidth.coerceAtLeast(0f) else 0f
+        val safeStroke = if (strokeDesiredWidth.isFinite()) strokeDesiredWidth.coerceAtLeast(0f) else 0f
+        val desiredWidth = max(safeFill, safeStroke)
+        val strokePadPx = if (strokeWidthPx.isFinite()) ceil(strokeWidthPx).toLong().coerceAtLeast(0L) else 0L
+        val desiredCeil = ceil(desiredWidth.toDouble()).toLong().coerceAtLeast(0L)
+        val maxLong = MAX_LAYOUT_WIDTH_PX.toLong()
+        if (desiredCeil >= maxLong || strokePadPx >= maxLong) return MAX_LAYOUT_WIDTH_PX
+        return (desiredCeil + strokePadPx + LAYOUT_WIDTH_SAFETY_PADDING_PX)
+            .coerceIn(1L, maxLong)
+            .toInt()
+    }
+
     private fun computeUnwrappedLayoutWidthPx(
         text: String,
         fillPaint: TextPaint,
@@ -486,12 +524,7 @@ object StickerTextRenderer {
     ): Int {
         val fillDesired = Layout.getDesiredWidth(text, fillPaint)
         val strokeDesired = strokePaint?.let { Layout.getDesiredWidth(text, it) } ?: 0f
-        val desiredWidth = max(fillDesired, strokeDesired)
-        if (!desiredWidth.isFinite()) return 1
-        val strokePadPx = if (strokeWidthPx.isFinite()) ceil(strokeWidthPx).toLong().coerceAtLeast(0L) else 0L
-        return (ceil(desiredWidth).toLong() + strokePadPx + LAYOUT_WIDTH_SAFETY_PADDING_PX)
-            .coerceIn(1L, MAX_LAYOUT_WIDTH_PX.toLong())
-            .toInt()
+        return computeUnwrappedLayoutWidthPx(fillDesired, strokeDesired, strokeWidthPx)
     }
 
     private fun buildStaticLayout(

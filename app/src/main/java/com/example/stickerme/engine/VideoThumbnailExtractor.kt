@@ -166,6 +166,13 @@ object VideoThumbnailExtractor {
     }
 
     /**
+     * Evicts all cached filmstrip thumbnails (e.g., on Reset All Data or memory pressure).
+     */
+    fun clearCache() {
+        filmstripCache.evictAll()
+    }
+
+    /**
      * Reads video duration, dimensions, rotation, and accurate audio-track presence on [Dispatchers.IO].
      */
     suspend fun extractVideoMetadata(
@@ -1191,8 +1198,9 @@ object VideoThumbnailExtractor {
         fallback: Boolean
     ): Boolean {
         val extractor = MediaExtractor()
+        var pfd: ParcelFileDescriptor? = null
         return try {
-            extractor.setDataSource(context, uri, null)
+            pfd = configureExtractor(extractor, MediaInputSource.UriSource(context, uri))
             for (i in 0 until extractor.trackCount) {
                 val format = extractor.getTrackFormat(i)
                 val mime = format.getString(MediaFormat.KEY_MIME) ?: continue
@@ -1210,6 +1218,7 @@ object VideoThumbnailExtractor {
             } catch (e: Exception) {
                 Log.w(TAG, "MediaExtractor release warning: ${e.message}")
             }
+            safeClose(pfd)
         }
     }
 

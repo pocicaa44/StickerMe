@@ -1,5 +1,6 @@
 package com.example.stickerme.ui.editor
 
+import android.graphics.Typeface
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -22,6 +23,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -69,6 +71,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -342,7 +346,7 @@ fun TextCustomizationPanel(
                         Text(
                             text = labels.headerTitle,
                             style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -493,8 +497,8 @@ private fun TextAndWeightSection(
             maxLines = 3,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
             colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.55f),
-                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.30f),
+                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
                 focusedBorderColor = MaterialTheme.colorScheme.primary,
                 unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
             )
@@ -502,7 +506,7 @@ private fun TextAndWeightSection(
 
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
-                text = String.format(locale, labels.weightFormat, layer.fontWeight.label),
+                text = String.format(locale, labels.weightFormat, stringResource(layer.fontWeight.labelRes)),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -516,7 +520,7 @@ private fun TextAndWeightSection(
                     FilterChip(
                         selected = layer.fontWeight == fw,
                         onClick = { layer.fontWeight = fw },
-                        label = { Text(fw.label, fontWeight = fw.weight) },
+                        label = { Text(stringResource(fw.labelRes), fontWeight = fw.weight) },
                         shape = RoundedCornerShape(10.dp)
                     )
                 }
@@ -558,15 +562,36 @@ private fun FontPickerSection(
             )
 
             validFonts.forEach { fontFile ->
-                val displayName = fontFile.nameWithoutExtension
-                    .replace('_', ' ')
-                    .replace('-', ' ')
-                    .trim()
-                    .ifEmpty { fontFile.name }
+                val fontPath = fontFile.absolutePath
+                val fontMtime = runCatching { fontFile.lastModified() }.getOrDefault(0L)
+                val displayName = remember(fontPath) {
+                    fontFile.nameWithoutExtension
+                        .replace('_', ' ')
+                        .replace('-', ' ')
+                        .trim()
+                        .ifEmpty { fontFile.name }
+                }
+                val previewFontFamily = remember(fontPath, fontMtime) {
+                    runCatching {
+                        if (fontFile.isFile && fontFile.canRead() && fontFile.length() > 0L) {
+                            FontFamily(Typeface.createFromFile(fontFile))
+                        } else {
+                            null
+                        }
+                    }.getOrNull() ?: FontFamily.Default
+                }
                 FilterChip(
-                    selected = layer.fontPath == fontFile.absolutePath,
-                    onClick = { layer.fontPath = fontFile.absolutePath },
-                    label = { Text(displayName) },
+                    selected = layer.fontPath == fontPath,
+                    onClick = { layer.fontPath = fontPath },
+                    label = {
+                        Text(
+                            text = displayName,
+                            fontFamily = previewFontFamily,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = 180.dp)
+                        )
+                    },
                     shape = RoundedCornerShape(10.dp)
                 )
             }
@@ -584,7 +609,7 @@ private fun FontPickerSection(
                 shape = RoundedCornerShape(10.dp)
             )
         }
-        if (availableFonts.isEmpty()) {
+        if (validFonts.isEmpty()) {
             Text(
                 text = labels.importFontHint,
                 style = MaterialTheme.typography.bodySmall,
@@ -621,8 +646,9 @@ private fun ColorAndBorderSection(
                 )
                 Text(
                     text = String.format(locale, labels.borderThicknessFormat, layer.strokeWidth512.toInt()),
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold
+                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
                 )
             }
             Slider(
@@ -660,18 +686,13 @@ private fun EffectsSection(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = labels.dropShadowTitle,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Text(
-                    text = labels.dropShadowSubtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+            Text(
+                text = labels.dropShadowTitle,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f)
+            )
             Switch(
                 checked = layer.shadowEnabled,
                 onCheckedChange = { layer.shadowEnabled = it }
@@ -690,8 +711,9 @@ private fun EffectsSection(
                 )
                 Text(
                     text = String.format(locale, labels.letterSpacingFormat, layer.letterSpacingEm),
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold
+                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
                 )
             }
             Slider(
@@ -719,8 +741,9 @@ private fun EffectsSection(
                 )
                 Text(
                     text = String.format(locale, labels.textScaleFormat, layer.scale),
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold
+                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
                 )
             }
             Slider(
@@ -768,7 +791,7 @@ private fun ColorSwatchRow(
                             color = if (isSelected) {
                                 MaterialTheme.colorScheme.primary
                             } else {
-                                MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+                                MaterialTheme.colorScheme.outline
                             },
                             shape = CircleShape
                         )

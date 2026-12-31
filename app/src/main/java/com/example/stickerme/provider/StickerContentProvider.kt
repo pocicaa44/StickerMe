@@ -72,16 +72,16 @@ class StickerContentProvider : ContentProvider() {
         return when (route) {
             is StickerProviderRoute.MetadataAll -> buildMetadataCursor(repository.getStickerPacks())
             is StickerProviderRoute.MetadataPack -> {
-                val pack = repository.getStickerPacks().filter { it.identifier == route.packId }
-                buildMetadataCursor(pack)
+                val pack = repository.getPackById(route.packId)
+                buildMetadataCursor(listOfNotNull(pack))
             }
             is StickerProviderRoute.Stickers -> {
                 val pack = repository.getPackById(route.packId)
                 val table = if (pack != null) {
                     buildStickersTable(
                         pack = pack,
-                        soundFileResolver = { packId, fileName ->
-                            repository.getStickerAssetFile(packId, fileName)
+                        soundFileResolver = { _, fileName ->
+                            repository.getStickerAssetFile(pack, fileName)
                         }
                     )
                 } else {
@@ -390,7 +390,11 @@ class StickerContentProvider : ContentProvider() {
                 return null
             }
             val soundError = try {
-                WhatsAppExportValidator.validateSoundBytes(resolvedFile.readBytes(), ext)
+                val bytes = StickerRepository.readCappedBytes(
+                    resolvedFile,
+                    WhatsAppExportValidator.MAX_SOUND_BYTES
+                ) ?: return null
+                WhatsAppExportValidator.validateSoundBytes(bytes, ext)
             } catch (e: Exception) {
                 "Failed to read audio sidecar: ${e.message}"
             }

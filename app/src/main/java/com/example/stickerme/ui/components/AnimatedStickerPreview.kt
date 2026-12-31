@@ -1,6 +1,7 @@
 package com.example.stickerme.ui.components
 
 import android.content.Context
+import android.graphics.drawable.Animatable
 import android.os.Build
 import android.util.Log
 import androidx.compose.foundation.background
@@ -19,6 +20,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,12 +42,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import coil3.DrawableImage
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
-import coil3.disk.DiskCache
-import coil3.disk.directory
 import coil3.gif.AnimatedImageDecoder
 import coil3.gif.GifDecoder
 import coil3.gif.MovieDrawable
@@ -56,11 +61,9 @@ import java.io.File
 
 private const val TAG = "AnimatedStickerPreview"
 private const val DISK_CACHE_DIR_NAME = "sticker_image_cache"
-private const val DISK_CACHE_MAX_BYTES = 32L * 1024L * 1024L
 private const val MEMORY_CACHE_PERCENT = 0.20
 private const val MAX_STICKER_DECODE_PX = 512
 private const val DEFAULT_FALLBACK_DECODE_PX = 256
-private const val DEFAULT_ERROR_LABEL = "Failed"
 
 /**
  * Single app-wide Coil 3 ImageLoader configured with animated WebP/GIF support
@@ -82,6 +85,32 @@ object StickerImageLoader {
         SingletonImageLoader.setSafe { get(appContext) }
     }
 
+    /**
+     * Clears the in-memory Coil cache without constructing a new loader (for `onTrimMemory`).
+     */
+    fun clearMemory(@Suppress("UNUSED_PARAMETER") context: Context) {
+        instance?.memoryCache?.clear()
+    }
+
+    /**
+     * Clears Coil's memory cache, any attached disk cache (null-safe), and any legacy
+     * `cacheDir/sticker_image_cache` directory left by older app versions.
+     * Prefer calling off the main thread when disk cleanup is needed.
+     */
+    fun clearAll(context: Context) {
+        val loader = instance
+        loader?.memoryCache?.clear()
+        loader?.diskCache?.clear()
+        runCatching {
+            val legacyDir = context.applicationContext.cacheDir.resolve(DISK_CACHE_DIR_NAME)
+            if (legacyDir.exists()) {
+                legacyDir.deleteRecursively()
+            }
+        }.onFailure { err ->
+            Log.w(TAG, "Failed to remove legacy Coil disk cache: ${err.message}")
+        }
+    }
+
     private fun buildLoader(appContext: Context): ImageLoader {
         return ImageLoader.Builder(appContext)
             .components {
@@ -97,12 +126,8 @@ object StickerImageLoader {
                     .weakReferencesEnabled(true)
                     .build()
             }
-            .diskCache {
-                DiskCache.Builder()
-                    .directory(appContext.cacheDir.resolve(DISK_CACHE_DIR_NAME))
-                    .maxSizeBytes(DISK_CACHE_MAX_BYTES)
-                    .build()
-            }
+            // Stickers are already stored as local files on disk; skip redundant Coil disk caching.
+            .diskCachePolicy(CachePolicy.DISABLED)
             .build()
     }
 }
@@ -125,8 +150,10 @@ fun ProvideStickerImageLoader(content: @Composable () -> Unit) {
  * loading/error states.
  *
  * When [clipShape] is anything other than [RectangleShape], the content subtree (background,
- * static/animated WebP drawable, and fallback) is composited offscreen and clipped to [clipShape]
- * so rounded corners stay crisp even on API 28-30 hardware layers.
+ * static/animated WebP drawable, and fallback) is clipped to [clipShape]. Offscreen compositing
+ * stays enabled by default ([useOffscreenClip] = `true`) and on API 28-30 so rounded corners stay
+ * crisp for animated WebP drawables (ADR-008); callers displaying static stickers on API 31+ may
+ * pass [useOffscreenClip] = `false` to skip the offscreen layer.
  */
 @Composable
 fun AnimatedStickerPreview(
@@ -136,27 +163,53 @@ fun AnimatedStickerPreview(
     cacheBustToken: Long = 0L,
     backgroundColor: Color = Color.Transparent,
     placeholderIcon: ImageVector = Icons.Rounded.BrokenImage,
-    errorLabel: String? = DEFAULT_ERROR_LABEL,
+    errorLabel: String? = "",
     targetSizeDp: Dp? = null,
     cacheKeyHint: String? = null,
-    clipShape: Shape = RectangleShape
+    clipShape: Shape = RectangleShape,
+    itemVersionToken: String? = null,
+    useOffscreenClip: Boolean = true,
+    animate: Boolean = true
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val imageLoader = LocalStickerImageLoader.current ?: remember(context.applicationContext) {
         StickerImageLoader.get(context.applicationContext)
     }
 
-    val fileInfo = remember(filePath, cacheBustToken, cacheKeyHint) {
+    var isLifecycleStarted by remember(lifecycleOwner) {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> isLifecycleStarted = true
+                Lifecycle.Event.ON_STOP -> isLifecycleStarted = false
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // Prefer per-item tokens or file metadata (mtime + size) over pack-wide cacheBustToken so
+    // editing/renaming one pack item does not thrash Coil's memory cache for unchanged stickers.
+    // cacheBustToken remains a remember key so a newly written file at the same path is re-statted.
+    val fileInfo = remember(filePath, cacheBustToken, cacheKeyHint, itemVersionToken) {
         if (filePath.isBlank()) {
             null
+        } else if (itemVersionToken != null) {
+            val f = File(filePath)
+            f to "${f.absolutePath}-$itemVersionToken"
         } else if (cacheKeyHint != null) {
             val f = File(filePath)
-            f to "${f.absolutePath}-$cacheKeyHint-$cacheBustToken"
+            f to "${f.absolutePath}-$cacheKeyHint"
         } else {
             val f = File(filePath)
-            if (f.exists() && f.isFile && f.length() > 0L) {
-                f to "${f.absolutePath}-${f.lastModified()}-${f.length()}-$cacheBustToken"
+            val length = if (f.isFile) f.length() else 0L
+            if (length > 0L) {
+                f to "${f.absolutePath}-${f.lastModified()}-$length"
             } else {
                 Log.w(TAG, "Sticker preview file missing or empty: $filePath")
                 null
@@ -164,11 +217,17 @@ fun AnimatedStickerPreview(
         }
     }
 
+    val needsOffscreenClip = clipShape != RectangleShape &&
+        (useOffscreenClip || Build.VERSION.SDK_INT in Build.VERSION_CODES.P..Build.VERSION_CODES.R)
     val clipModifier = if (clipShape != RectangleShape) {
         Modifier.graphicsLayer {
             shape = clipShape
             clip = true
-            compositingStrategy = CompositingStrategy.Offscreen
+            compositingStrategy = if (needsOffscreenClip) {
+                CompositingStrategy.Offscreen
+            } else {
+                CompositingStrategy.Auto
+            }
         }
     } else {
         Modifier
@@ -210,16 +269,27 @@ fun AnimatedStickerPreview(
         var loadState by remember(cacheKey) {
             mutableStateOf<AsyncImagePainter.State>(AsyncImagePainter.State.Empty)
         }
+        var activeAnimatable by remember(cacheKey) {
+            mutableStateOf<Animatable?>(null)
+        }
 
-        val request = remember(cacheKey, context) {
+        LaunchedEffect(activeAnimatable, animate, isLifecycleStarted) {
+            val animatable = activeAnimatable ?: return@LaunchedEffect
+            if (animate && isLifecycleStarted) {
+                animatable.start()
+            } else {
+                animatable.stop()
+            }
+        }
+
+        val request = remember(cacheKey, animate, context) {
             ImageRequest.Builder(context)
                 .data(file)
                 .size(targetW, targetH)
                 .memoryCacheKey(cacheKey)
-                .diskCacheKey(cacheKey)
                 .memoryCachePolicy(CachePolicy.ENABLED)
-                .diskCachePolicy(CachePolicy.ENABLED)
-                .repeatCount(MovieDrawable.REPEAT_INFINITE)
+                .diskCachePolicy(CachePolicy.DISABLED)
+                .repeatCount(if (animate) MovieDrawable.REPEAT_INFINITE else 0)
                 .build()
         }
 
@@ -231,12 +301,19 @@ fun AnimatedStickerPreview(
             modifier = Modifier.fillMaxSize(),
             onState = { state ->
                 loadState = state
-                if (state is AsyncImagePainter.State.Error) {
-                    Log.e(
-                        TAG,
-                        "Failed to decode sticker preview: ${file.absolutePath}",
-                        state.result.throwable
-                    )
+                activeAnimatable = when (state) {
+                    is AsyncImagePainter.State.Success -> {
+                        (state.result.image as? DrawableImage)?.drawable as? Animatable
+                    }
+                    is AsyncImagePainter.State.Error -> {
+                        Log.e(
+                            TAG,
+                            "Failed to decode sticker preview: ${file.absolutePath}",
+                            state.result.throwable
+                        )
+                        null
+                    }
+                    else -> null
                 }
             }
         )
@@ -279,14 +356,14 @@ private fun PreviewFallback(
         Icon(
             imageVector = icon,
             contentDescription = contentDescription,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(24.dp)
         )
         if (!label.isNullOrBlank()) {
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis

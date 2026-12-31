@@ -1,6 +1,7 @@
 package com.example.stickerme.data
 
 import android.content.Context
+import android.graphics.Typeface
 import android.net.Uri
 import android.util.Log
 import androidx.compose.runtime.Immutable
@@ -10,6 +11,8 @@ import com.example.stickerme.utils.WhatsAppExportValidator
 import com.google.gson.Gson
 import com.google.gson.JsonSyntaxException
 import com.google.gson.reflect.TypeToken
+import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
 import java.util.Locale
@@ -90,6 +93,14 @@ class StickerRepository(
     private val gson = Gson()
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
+    // Guarded by STORAGE_LOCK.
+    private var cachedRawJson: String? = null
+    private var cachedPacks: List<StickerPack>? = null
+
+    @Volatile
+    internal var jsonParseCount: Int = 0
+        private set
+
     @Volatile
     var lastLoadError: String? = null
         private set
@@ -97,21 +108,33 @@ class StickerRepository(
     fun getStickerPacksResult(): Result<List<StickerPack>> = synchronized(STORAGE_LOCK) {
         val rawJson = prefs.getString(KEY_STICKER_PACKS_JSON, null)
         if (rawJson.isNullOrBlank()) {
+            cachedRawJson = rawJson
+            cachedPacks = emptyList()
             lastLoadError = null
             return Result.success(emptyList())
         }
+        val cached = cachedPacks
+        if (cached != null && rawJson == cachedRawJson) {
+            lastLoadError = null
+            return Result.success(cached.map { it.deepCopy() })
+        }
         return try {
             val dtoType = object : TypeToken<List<StickerPackDto>>() {}.type
+            jsonParseCount++
             val dtos: List<StickerPackDto>? = gson.fromJson(rawJson, dtoType)
             val normalized = dtos.orEmpty().mapNotNull { normalizePack(it) }
+            cachedRawJson = rawJson
+            cachedPacks = normalized
             lastLoadError = null
-            Result.success(normalized)
+            Result.success(normalized.map { it.deepCopy() })
         } catch (e: JsonSyntaxException) {
+            invalidateCacheLocked()
             val msg = "Failed to parse persisted sticker packs JSON: ${e.message}"
             Log.e(TAG, msg, e)
             lastLoadError = msg
             Result.failure(e)
         } catch (e: Exception) {
+            invalidateCacheLocked()
             val msg = "Unexpected error reading sticker packs: ${e.message}"
             Log.e(TAG, msg, e)
             lastLoadError = msg
@@ -124,7 +147,7 @@ class StickerRepository(
     }
 
     fun getPackById(packId: String): StickerPack? = synchronized(STORAGE_LOCK) {
-        return getStickerPacks().firstOrNull { it.identifier == packId }?.deepCopy()
+        return getStickerPacksResult().getOrNull()?.firstOrNull { it.identifier == packId }
     }
 
     fun saveStickerPacksResult(packs: List<StickerPack>): Result<Unit> = synchronized(STORAGE_LOCK) {
@@ -142,73 +165,83 @@ class StickerRepository(
         publisher: String,
         trayImageFile: String = "",
         animated: Boolean = false
-    ): Result<StickerPack> = synchronized(STORAGE_LOCK) {
-        val trimmedName = name.trim()
-        val trimmedPublisher = publisher.trim()
-        validatePackName(name)?.let { error ->
-            return Result.failure(IllegalArgumentException(error))
-        }
-        if (trimmedPublisher.isEmpty() || trimmedPublisher.length > MAX_METADATA_LENGTH) {
-            return Result.failure(
-                IllegalArgumentException("Publisher name must be 1..$MAX_METADATA_LENGTH characters.")
+    ): Result<StickerPack> {
+        val result = synchronized(STORAGE_LOCK) {
+            val trimmedName = name.trim()
+            val trimmedPublisher = publisher.trim()
+            validatePackName(name)?.let { error ->
+                return Result.failure(IllegalArgumentException(error))
+            }
+            if (trimmedPublisher.isEmpty() || trimmedPublisher.length > MAX_METADATA_LENGTH) {
+                return Result.failure(
+                    IllegalArgumentException("Publisher name must be 1..$MAX_METADATA_LENGTH characters.")
+                )
+            }
+
+            val packs = loadMutablePacksLocked().getOrElse { return Result.failure(it) }
+            val existingIds = packs.map { it.identifier }.toSet()
+            val baseId = sanitizePackIdentifier(trimmedName)
+            val identifier = generateUniqueIdentifier(baseId, existingIds)
+
+            // Ensure pack-scoped directory tree exists upfront.
+            getStickersDir(identifier)
+            getAudioDir(identifier)
+
+            val newPack = StickerPack(
+                identifier = identifier,
+                name = trimmedName,
+                publisher = trimmedPublisher,
+                trayImageFile = trayImageFile,
+                stickers = emptyList(),
+                imageDataVersion = 1L,
+                animated = animated,
+                updatedAtMs = System.currentTimeMillis()
             )
+            packs.add(newPack)
+            persistPacksLocked(packs).map { newPack.deepCopy() }
         }
-
-        val packs = loadMutablePacksLocked().getOrElse { return Result.failure(it) }
-        val existingIds = packs.map { it.identifier }.toSet()
-        val baseId = sanitizePackIdentifier(trimmedName)
-        val identifier = generateUniqueIdentifier(baseId, existingIds)
-
-        // Ensure pack-scoped directory tree exists upfront.
-        getStickersDir(identifier)
-        getAudioDir(identifier)
-
-        val newPack = StickerPack(
-            identifier = identifier,
-            name = trimmedName,
-            publisher = trimmedPublisher,
-            trayImageFile = trayImageFile,
-            stickers = emptyList(),
-            imageDataVersion = 1L,
-            animated = animated,
-            updatedAtMs = System.currentTimeMillis()
-        )
-        packs.add(newPack)
-        return persistPacksLocked(packs).map { newPack.deepCopy() }
+        result.getOrNull()?.let { notifyMetadataChanged(it.identifier) }
+        return result
     }
 
-    fun addStickerPack(pack: StickerPack): Result<StickerPack> = synchronized(STORAGE_LOCK) {
-        if (!isValidPackIdentifier(pack.identifier)) {
-            return Result.failure(
-                IllegalArgumentException("Invalid pack identifier '${pack.identifier}'.")
+    fun addStickerPack(pack: StickerPack): Result<StickerPack> {
+        val result = synchronized(STORAGE_LOCK) {
+            if (!isValidPackIdentifier(pack.identifier)) {
+                return Result.failure(
+                    IllegalArgumentException("Invalid pack identifier '${pack.identifier}'.")
+                )
+            }
+            validatePackName(pack.name)?.let { error ->
+                return Result.failure(IllegalArgumentException(error))
+            }
+            if (pack.publisher.isBlank() || pack.publisher.length > MAX_METADATA_LENGTH) {
+                return Result.failure(
+                    IllegalArgumentException("Publisher name must be 1..$MAX_METADATA_LENGTH characters.")
+                )
+            }
+            val packs = loadMutablePacksLocked().getOrElse { return Result.failure(it) }
+            if (packs.any { it.identifier == pack.identifier }) {
+                return Result.failure(
+                    IllegalArgumentException("Pack with identifier '${pack.identifier}' already exists.")
+                )
+            }
+            val syncedAnimated = if (pack.stickers.isNotEmpty()) {
+                pack.stickers.any { it.isAnimated }
+            } else {
+                pack.animated
+            }
+            val copy = pack.deepCopy().copy(
+                name = pack.name.trim(),
+                publisher = pack.publisher.trim(),
+                animated = syncedAnimated
             )
+            packs.add(copy)
+            persistPacksLocked(packs).map { copy.deepCopy() }
         }
-        validatePackName(pack.name)?.let { error ->
-            return Result.failure(IllegalArgumentException(error))
+        if (result.isSuccess) {
+            notifyMetadataChanged(pack.identifier)
         }
-        if (pack.publisher.isBlank() || pack.publisher.length > MAX_METADATA_LENGTH) {
-            return Result.failure(
-                IllegalArgumentException("Publisher name must be 1..$MAX_METADATA_LENGTH characters.")
-            )
-        }
-        val packs = loadMutablePacksLocked().getOrElse { return Result.failure(it) }
-        if (packs.any { it.identifier == pack.identifier }) {
-            return Result.failure(
-                IllegalArgumentException("Pack with identifier '${pack.identifier}' already exists.")
-            )
-        }
-        val syncedAnimated = if (pack.stickers.isNotEmpty()) {
-            pack.stickers.any { it.isAnimated }
-        } else {
-            pack.animated
-        }
-        val copy = pack.deepCopy().copy(
-            name = pack.name.trim(),
-            publisher = pack.publisher.trim(),
-            animated = syncedAnimated
-        )
-        packs.add(copy)
-        return persistPacksLocked(packs).map { copy.deepCopy() }
+        return result
     }
 
     fun renamePack(packId: String, newName: String): Result<StickerPack> {
@@ -247,48 +280,59 @@ class StickerRepository(
         packId: String,
         item: StickerItem,
         trayImagePath: String? = null
-    ): Result<StickerPack> = synchronized(STORAGE_LOCK) {
-        val packs = loadMutablePacksLocked().getOrElse { return Result.failure(it) }
-        val index = packs.indexOfFirst { it.identifier == packId }
-        if (index == -1) {
-            return Result.failure(NoSuchElementException("Sticker pack '$packId' not found."))
-        }
-        val current = packs[index]
-        if (current.stickers.size >= MAX_STICKERS_PER_PACK) {
-            return Result.failure(
-                IllegalStateException(
-                    "Pack already has maximum $MAX_STICKERS_PER_PACK stickers " +
-                        "(pack sudah mencapai batas maksimal $MAX_STICKERS_PER_PACK stiker)."
-                )
-            )
-        }
-        if (current.stickers.any { it.id == item.id }) {
-            return Result.failure(
-                IllegalArgumentException("Sticker with id '${item.id}' already exists in pack '$packId'.")
-            )
-        }
-        validateStickerItem(item).onFailure { return Result.failure(it) }
-
-        val normalizedItem = item.copy(emojis = normalizeEmojis(item.emojis))
-        val updatedTray = if (trayImagePath != null) {
-            if (trayImagePath.isBlank()) {
-                return Result.failure(IllegalArgumentException("Tray image path cannot be blank."))
+    ): Result<StickerPack> {
+        val result = synchronized(STORAGE_LOCK) {
+            val packs = loadMutablePacksLocked().getOrElse { return Result.failure(it) }
+            val index = packs.indexOfFirst { it.identifier == packId }
+            if (index == -1) {
+                return Result.failure(NoSuchElementException("Sticker pack '$packId' not found."))
             }
-            trayImagePath
-        } else {
-            current.trayImageFile
-        }
+            val current = packs[index]
+            if (current.stickers.size >= MAX_STICKERS_PER_PACK) {
+                return Result.failure(
+                    IllegalStateException("Pack already has maximum $MAX_STICKERS_PER_PACK stickers.")
+                )
+            }
+            if (current.stickers.any { it.id == item.id }) {
+                return Result.failure(
+                    IllegalArgumentException("Sticker with id '${item.id}' already exists in pack '$packId'.")
+                )
+            }
+            validateStickerItem(item).onFailure { return Result.failure(it) }
 
-        val updatedStickers = current.stickers + normalizedItem
-        val updatedPack = current.copy(
-            trayImageFile = updatedTray,
-            stickers = updatedStickers,
-            animated = updatedStickers.any { it.isAnimated },
-            imageDataVersion = current.imageDataVersion + 1L,
-            updatedAtMs = System.currentTimeMillis()
-        )
-        packs[index] = updatedPack
-        return persistPacksLocked(packs).map { updatedPack.deepCopy() }
+            val normalizedItem = item.copy(emojis = normalizeEmojis(item.emojis))
+            val oldTray = current.trayImageFile
+            val updatedTray = if (trayImagePath != null) {
+                if (trayImagePath.isBlank()) {
+                    return Result.failure(IllegalArgumentException("Tray image path cannot be blank."))
+                }
+                trayImagePath
+            } else {
+                oldTray
+            }
+
+            val updatedStickers = current.stickers + normalizedItem
+            val updatedPack = current.copy(
+                trayImageFile = updatedTray,
+                stickers = updatedStickers,
+                animated = updatedStickers.any { it.isAnimated },
+                imageDataVersion = current.imageDataVersion + 1L,
+                updatedAtMs = System.currentTimeMillis()
+            )
+            packs[index] = updatedPack
+            val persistResult = persistPacksLocked(packs)
+            if (persistResult.isFailure) {
+                return Result.failure(persistResult.exceptionOrNull()!!)
+            }
+            if (trayImagePath != null && oldTray.isNotBlank() && oldTray != updatedTray) {
+                deleteManagedFileIfUnused(oldTray, packs)
+            }
+            Result.success(updatedPack.deepCopy())
+        }
+        if (result.isSuccess) {
+            notifyMetadataChanged(packId)
+        }
+        return result
     }
 
     fun updateSticker(packId: String, updatedItem: StickerItem): Result<StickerPack> {
@@ -347,6 +391,7 @@ class StickerRepository(
                 normalizedItemRef?.let { removeWaAnimCacheEntryLocked(packId, it.filePath) }
             }
         }
+        notifyMetadataChanged(packId)
         return updatedPackResult
     }
 
@@ -393,32 +438,41 @@ class StickerRepository(
                 removedRef?.let { removeWaAnimCacheEntryLocked(packId, it.filePath) }
             }
         }
+        notifyMetadataChanged(packId)
         return updatedPackResult
     }
 
-    fun deletePack(packId: String): Result<Unit> = synchronized(STORAGE_LOCK) {
-        val packs = loadMutablePacksLocked().getOrElse { return Result.failure(it) }
-        val removed = packs.firstOrNull { it.identifier == packId }
-        packs.removeAll { it.identifier == packId }
-        val persistResult = persistPacksLocked(packs)
-        if (persistResult.isFailure) {
-            return persistResult
-        }
+    fun deletePack(packId: String): Result<Unit> {
+        val result = synchronized(STORAGE_LOCK) {
+            val packs = loadMutablePacksLocked().getOrElse { return Result.failure(it) }
+            val removed = packs.firstOrNull { it.identifier == packId }
+            packs.removeAll { it.identifier == packId }
+            val persistResult = persistPacksLocked(packs)
+            if (persistResult.isFailure) {
+                return persistResult
+            }
 
-        if (removed != null) {
-            try {
-                val packDir = resolvePackDirWithoutCreate(packId)
-                if (packDir != null && packDir.exists()) {
-                    val deleted = packDir.deleteRecursively()
-                    if (!deleted) {
-                        Log.w(TAG, "Failed to recursively delete pack dir: ${packDir.absolutePath}")
+            if (removed != null || isValidPackIdentifier(packId)) {
+                synchronized(WA_CACHE_LOCK) {
+                    try {
+                        val packDir = resolvePackDirWithoutCreate(packId)
+                        if (packDir != null && packDir.exists()) {
+                            val deleted = packDir.deleteRecursively()
+                            if (!deleted) {
+                                Log.w(TAG, "Failed to recursively delete pack dir: ${packDir.absolutePath}")
+                            }
+                        }
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Error deleting pack directory for '$packId': ${e.message}", e)
                     }
                 }
-            } catch (e: Exception) {
-                Log.e(TAG, "Error deleting pack directory for '$packId': ${e.message}", e)
             }
+            Result.success(Unit)
         }
-        return Result.success(Unit)
+        if (result.isSuccess) {
+            notifyMetadataChanged(packId)
+        }
+        return result
     }
 
     fun deleteStickerPack(identifier: String) {
@@ -427,8 +481,8 @@ class StickerRepository(
         }
     }
 
-    fun updateTrayImage(packId: String, trayPath: String): Result<StickerPack> =
-        synchronized(STORAGE_LOCK) {
+    fun updateTrayImage(packId: String, trayPath: String): Result<StickerPack> {
+        val result = synchronized(STORAGE_LOCK) {
             if (trayPath.isBlank()) {
                 return Result.failure(IllegalArgumentException("Tray image path cannot be blank."))
             }
@@ -457,8 +511,13 @@ class StickerRepository(
             if (oldTray.isNotBlank() && oldTray != trayPath) {
                 deleteManagedFileIfUnused(oldTray, packs)
             }
-            return Result.success(updatedPack.deepCopy())
+            Result.success(updatedPack.deepCopy())
         }
+        if (result.isSuccess) {
+            notifyMetadataChanged(packId)
+        }
+        return result
+    }
 
     fun updateStickerPack(pack: StickerPack): Result<StickerPack> {
         val result = synchronized(STORAGE_LOCK) {
@@ -508,6 +567,7 @@ class StickerRepository(
                 }
             }
         }
+        notifyMetadataChanged(updatedPack.identifier)
         return result
     }
 
@@ -572,49 +632,120 @@ class StickerRepository(
         return dir
     }
 
-    fun getCustomFonts(): List<File> {
-        return getFontsDir()
+    fun getCustomFonts(): List<File> = synchronized(STORAGE_LOCK) {
+        val dir = File(context.filesDir, FONTS_DIR_NAME)
+        if (!dir.isDirectory) return emptyList()
+        return dir
             .listFiles()
-            ?.filter { it.isFile && it.extension.lowercase(Locale.ROOT) in ALLOWED_FONT_EXTENSIONS }
+            ?.filter { it.isFile && isSupportedFontExtension(it.name) }
             ?.sortedBy { it.name.lowercase(Locale.ROOT) }
             ?: emptyList()
     }
 
-    fun saveImportedFont(fileName: String, inputStream: InputStream): Result<File> {
-        val trimmed = fileName.trim()
-        val ext = trimmed.substringAfterLast('.', "").lowercase(Locale.ROOT)
-        if (ext !in ALLOWED_FONT_EXTENSIONS) {
-            return Result.failure(
-                IllegalArgumentException("Only .ttf and .otf font files are supported.")
-            )
-        }
-        val baseName = safeFileStem(trimmed.substringBeforeLast('.', "custom_font"))
-        val fontsDir = getFontsDir()
-        var target = File(fontsDir, "$baseName.$ext")
-        if (target.exists()) {
-            target = File(fontsDir, "${baseName}_${System.currentTimeMillis()}.$ext")
-        }
-        val tempFile = File(fontsDir, "${target.name}.tmp")
-        return try {
-            inputStream.use { input ->
-                tempFile.outputStream().use { output ->
-                    input.copyTo(output)
-                    output.flush()
+    fun saveImportedFont(fileName: String, inputStream: InputStream): Result<File> =
+        synchronized(STORAGE_LOCK) {
+            val trimmed = fileName.trim()
+            val ext = trimmed.substringAfterLast('.', "").lowercase(Locale.ROOT)
+            if (!isSupportedFontExtension(trimmed)) {
+                return Result.failure(
+                    IllegalArgumentException("Only .ttf and .otf font files are supported.")
+                )
+            }
+            val baseName = safeFileStem(trimmed.substringBeforeLast('.', "custom_font"))
+            val fontsDir = getFontsDir()
+            val target = File(fontsDir, "$baseName.$ext")
+            val tempFile = File(fontsDir, "${target.name}.tmp")
+            return try {
+                val writtenResult = inputStream.use { input ->
+                    copyStreamCapped(input, tempFile, MAX_FONT_FILE_BYTES)
                 }
-            }
-            if (tempFile.length() <= 0L) {
+                val bytesWritten = writtenResult.getOrElse { err ->
+                    tempFile.delete()
+                    return Result.failure(err)
+                }
+                if (bytesWritten <= 0L || tempFile.length() <= 0L) {
+                    tempFile.delete()
+                    return Result.failure(IllegalArgumentException("Imported font file is empty."))
+                }
+                if (!validateFontFileContent(tempFile)) {
+                    tempFile.delete()
+                    return Result.failure(
+                        IllegalArgumentException("Imported font file '$trimmed' is invalid or corrupt.")
+                    )
+                }
+                if (!moveFileAtomically(tempFile, target)) {
+                    tempFile.delete()
+                    return Result.failure(
+                        IllegalStateException("Failed to save imported font '${target.name}'.")
+                    )
+                }
+                Result.success(target)
+            } catch (e: Exception) {
                 tempFile.delete()
-                return Result.failure(IllegalArgumentException("Imported font file is empty."))
+                Log.e(TAG, "Failed to save imported font '$fileName': ${e.message}", e)
+                Result.failure(e)
             }
-            if (!tempFile.renameTo(target)) {
-                tempFile.copyTo(target, overwrite = true)
-                tempFile.delete()
-            }
-            Result.success(target)
+        }
+
+    fun deleteCustomFont(fileName: String): Boolean = synchronized(STORAGE_LOCK) {
+        if (!isSafeSingleFileName(fileName) || !isSupportedFontExtension(fileName)) {
+            Log.w(TAG, "Blocked invalid custom font deletion: '$fileName'")
+            return false
+        }
+        val fontsDir = File(context.filesDir, FONTS_DIR_NAME)
+        if (!fontsDir.isDirectory) return false
+        val fontsDirCanonical = try {
+            fontsDir.canonicalFile
         } catch (e: Exception) {
-            tempFile.delete()
-            Log.e(TAG, "Failed to save imported font '$fileName': ${e.message}", e)
-            Result.failure(e)
+            Log.e(TAG, "Failed to canonicalize fonts dir: ${e.message}", e)
+            return false
+        }
+        val targetCanonical = try {
+            File(fontsDirCanonical, fileName).canonicalFile
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to canonicalize font file '$fileName': ${e.message}", e)
+            return false
+        }
+        if (targetCanonical.parentFile != fontsDirCanonical || !targetCanonical.isFile) {
+            Log.w(TAG, "Blocked custom font deletion outside fonts dir: '$fileName'")
+            return false
+        }
+        targetCanonical.delete()
+    }
+
+    /**
+     * Clears persisted pack metadata (`stickerme_prefs` only; leaves `stickerme_settings` intact),
+     * removes `filesDir/packs/`, `filesDir/custom_fonts/`, and root `filesDir` `.webp`/`.tmp` files.
+     */
+    fun resetAllData(): Boolean {
+        val ok = synchronized(STORAGE_LOCK) {
+            synchronized(WA_CACHE_LOCK) {
+                val prefsCleared = try {
+                    prefs.edit()
+                        .remove(KEY_STICKER_PACKS_JSON)
+                        .remove(KEY_STICKER_PACKS_JSON_BACKUP)
+                        .clear()
+                        .commit()
+                } catch (e: Exception) {
+                    Log.e(TAG, "Failed to clear sticker prefs: ${e.message}", e)
+                    false
+                }
+                invalidateCacheLocked()
+                lastLoadError = null
+
+                val packsDeleted = deleteDirectoryIfExists(File(context.filesDir, PACKS_DIR_NAME))
+                val fontsDeleted = deleteDirectoryIfExists(File(context.filesDir, FONTS_DIR_NAME))
+                val rootCleaned = deleteRootStickerAndTempFiles()
+                prefsCleared && packsDeleted && fontsDeleted && rootCleaned
+            }
+        }
+        notifyMetadataChanged(null)
+        return ok
+    }
+
+    internal fun <T> withStorageAndCacheLock(block: () -> T): T = synchronized(STORAGE_LOCK) {
+        synchronized(WA_CACHE_LOCK) {
+            block()
         }
     }
 
@@ -641,12 +772,13 @@ class StickerRepository(
                 val srcFile = resolveOriginalStickerFileInsidePack(packDir, sticker.filePath)
                     ?: return@synchronized Result.failure(
                         IllegalArgumentException(
-                            "File stiker statis '${File(sticker.filePath).name}' tidak ditemukan atau tidak valid."
+                            "Static sticker file '${File(sticker.filePath).name}' is missing or invalid."
                         )
                     )
-                ensureWaAnimCacheFileLocked(packDir, srcFile).onFailure { err ->
-                    return@synchronized Result.failure(err)
-                }
+                ensureWaAnimCacheFileLocked(packDir, srcFile, requireFullValidation = true)
+                    .onFailure { err ->
+                        return@synchronized Result.failure(err)
+                    }
             }
             Result.success(pack)
         }
@@ -665,7 +797,7 @@ class StickerRepository(
             return srcFile
         }
         return synchronized(WA_CACHE_LOCK) {
-            ensureWaAnimCacheFileLocked(packDir, srcFile)
+            ensureWaAnimCacheFileLocked(packDir, srcFile, requireFullValidation = false)
                 .onFailure { e ->
                     Log.e(
                         TAG,
@@ -692,11 +824,18 @@ class StickerRepository(
             return null
         }
         val pack = getPackById(packId) ?: return null
-        val packDir = resolvePackDirWithoutCreate(packId) ?: return null
+        return getStickerAssetFile(pack, fileName)
+    }
+
+    fun getStickerAssetFile(pack: StickerPack, fileName: String): File? {
+        if (!isSafeSingleFileName(fileName)) {
+            return null
+        }
+        val packDir = resolvePackDirWithoutCreate(pack.identifier) ?: return null
         val packDirCanonical = try {
             packDir.canonicalFile
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to canonicalize pack dir for '$packId': ${e.message}", e)
+            Log.e(TAG, "Failed to canonicalize pack dir for '${pack.identifier}': ${e.message}", e)
             return null
         }
         val packPrefix = packDirCanonical.path + File.separator
@@ -781,6 +920,7 @@ class StickerRepository(
             }
             val committed = editor.commit()
             if (committed) {
+                invalidateCacheLocked()
                 lastLoadError = null
                 Result.success(Unit)
             } else {
@@ -792,6 +932,11 @@ class StickerRepository(
             Log.e(TAG, "Failed to persist sticker packs: ${e.message}", e)
             Result.failure(e)
         }
+    }
+
+    private fun invalidateCacheLocked() {
+        cachedRawJson = null
+        cachedPacks = null
     }
 
     private fun resolveCanonicalNonEmptyFileWithPrefix(path: String, prefix: String): File? {
@@ -837,7 +982,11 @@ class StickerRepository(
         return resolved
     }
 
-    private fun ensureWaAnimCacheFileLocked(packDir: File, srcFile: File): Result<File> {
+    private fun ensureWaAnimCacheFileLocked(
+        packDir: File,
+        srcFile: File,
+        requireFullValidation: Boolean
+    ): Result<File> {
         val stem = srcFile.nameWithoutExtension
         if (stem.isBlank() ||
             !isSafeSingleFileName("$stem.webp") ||
@@ -848,7 +997,7 @@ class StickerRepository(
         val cacheDir = File(packDir, WA_ANIM_CACHE_DIR_NAME)
         if (!cacheDir.exists() && !cacheDir.mkdirs()) {
             return Result.failure(
-                IllegalStateException("Gagal membuat folder cache animasi '${cacheDir.absolutePath}'.")
+                IllegalStateException("Failed to create animation cache dir '${cacheDir.absolutePath}'.")
             )
         }
         val cacheDirCanonical = try {
@@ -864,7 +1013,7 @@ class StickerRepository(
             return Result.failure(IllegalArgumentException("Invalid cache target path for '$stem'."))
         }
 
-        if (isWaAnimCacheFresh(srcFile, cachedWebp, stampFile)) {
+        if (isWaAnimCacheFresh(srcFile, cachedWebp, stampFile, requireFullValidation)) {
             return Result.success(cachedWebp.canonicalFile)
         }
 
@@ -890,13 +1039,22 @@ class StickerRepository(
             tmpWebp.delete()
             return Result.failure(
                 IllegalStateException(
-                    "Hasil konversi animasi untuk '${srcFile.name}' kosong atau melebihi batas 500 KB."
+                    "Adapted animated WebP for '${srcFile.name}' is empty or exceeds 500 KB."
                 )
             )
         }
         val validationError = try {
+            val bytes = readCappedBytes(tmpWebp, WhatsAppExportValidator.MAX_ANIMATED_WEBP_BYTES)
+            if (bytes == null) {
+                tmpWebp.delete()
+                return Result.failure(
+                    IllegalStateException(
+                        "Adapted animated WebP for '${srcFile.name}' exceeds 500 KB."
+                    )
+                )
+            }
             WhatsAppExportValidator.validateAnimatedWebPBytes(
-                tmpWebp.readBytes(),
+                bytes,
                 WhatsAppExportValidator.MAX_ANIMATED_WEBP_BYTES
             )
         } catch (e: Exception) {
@@ -907,7 +1065,7 @@ class StickerRepository(
             tmpWebp.delete()
             return Result.failure(
                 IllegalStateException(
-                    "Hasil konversi animasi untuk '${srcFile.name}' tidak valid: $validationError"
+                    "Adapted animated WebP for '${srcFile.name}' is invalid: $validationError"
                 )
             )
         }
@@ -919,18 +1077,18 @@ class StickerRepository(
         if (!moveFileAtomically(tmpWebp, cachedWebp)) {
             tmpWebp.delete()
             return Result.failure(
-                IllegalStateException("Gagal menyimpan cache animasi '${cachedWebp.name}'.")
+                IllegalStateException("Failed to save animation cache file '${cachedWebp.name}'.")
             )
         }
 
         return try {
-            val expectedStamp = buildWaAnimStamp(srcFile)
+            val expectedStamp = buildWaAnimStamp(srcFile, cachedWebp)
             tmpStamp.writeText(expectedStamp, Charsets.UTF_8)
             if (!moveFileAtomically(tmpStamp, stampFile)) {
                 tmpStamp.delete()
                 stampFile.delete()
                 Result.failure(
-                    IllegalStateException("Gagal menyimpan stamp cache '${stampFile.name}'.")
+                    IllegalStateException("Failed to save animation cache stamp '${stampFile.name}'.")
                 )
             } else {
                 Result.success(cachedWebp.canonicalFile)
@@ -942,7 +1100,12 @@ class StickerRepository(
         }
     }
 
-    private fun isWaAnimCacheFresh(srcFile: File, cachedWebp: File, stampFile: File): Boolean {
+    private fun isWaAnimCacheFresh(
+        srcFile: File,
+        cachedWebp: File,
+        stampFile: File,
+        requireFullValidation: Boolean
+    ): Boolean {
         if (!cachedWebp.isFile ||
             cachedWebp.length() !in 1L..WhatsAppExportValidator.MAX_ANIMATED_WEBP_BYTES.toLong() ||
             !stampFile.isFile
@@ -954,21 +1117,52 @@ class StickerRepository(
         } catch (_: Exception) {
             return false
         }
-        if (actualStamp != buildWaAnimStamp(srcFile)) {
+        val expectedV2Stamp = buildWaAnimStamp(srcFile, cachedWebp)
+        if (!requireFullValidation && actualStamp == expectedV2Stamp) {
+            return true
+        }
+        val expectedLegacyStamp = "${srcFile.length()}:${srcFile.lastModified()}:$WA_ANIM_LEGACY_STAMP_VERSION"
+        if (actualStamp != expectedV2Stamp && actualStamp != expectedLegacyStamp) {
             return false
         }
-        return try {
-            WhatsAppExportValidator.validateAnimatedWebPBytes(
-                cachedWebp.readBytes(),
-                WhatsAppExportValidator.MAX_ANIMATED_WEBP_BYTES
-            ) == null
+        val bytes = try {
+            readCappedBytes(cachedWebp, WhatsAppExportValidator.MAX_ANIMATED_WEBP_BYTES)
         } catch (_: Exception) {
+            null
+        } ?: return false
+        return WhatsAppExportValidator.validateAnimatedWebPBytes(
+            bytes,
+            WhatsAppExportValidator.MAX_ANIMATED_WEBP_BYTES
+        ) == null
+    }
+
+    private fun buildWaAnimStamp(srcFile: File, cachedWebp: File): String {
+        return "${srcFile.length()}:${srcFile.lastModified()}:${cachedWebp.length()}:${cachedWebp.lastModified()}:$WA_ANIM_STAMP_VERSION"
+    }
+
+    private fun deleteDirectoryIfExists(dir: File): Boolean {
+        if (!dir.exists()) return true
+        return try {
+            dir.deleteRecursively()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to delete directory '${dir.absolutePath}': ${e.message}", e)
             false
         }
     }
 
-    private fun buildWaAnimStamp(srcFile: File): String {
-        return "${srcFile.length()}:${srcFile.lastModified()}:$WA_ANIM_STAMP_VERSION"
+    private fun deleteRootStickerAndTempFiles(): Boolean {
+        var allDeleted = true
+        context.filesDir.listFiles()?.forEach { file ->
+            if (!file.isFile) return@forEach
+            val lower = file.name.lowercase(Locale.ROOT)
+            if (lower.endsWith(".webp") || lower.endsWith(".tmp") || lower.contains(".tmp.")) {
+                if (!file.delete()) {
+                    Log.w(TAG, "Failed to delete root file: ${file.absolutePath}")
+                    allDeleted = false
+                }
+            }
+        }
+        return allDeleted
     }
 
     private fun removeWaAnimCacheEntryLocked(packId: String, stickerFilePath: String) {
@@ -1209,11 +1403,13 @@ class StickerRepository(
         private const val STICKERS_DIR_NAME = "stickers"
         private const val AUDIO_DIR_NAME = "audio"
         private const val WA_ANIM_CACHE_DIR_NAME = "wa_anim_cache"
-        private const val WA_ANIM_STAMP_VERSION = "v1"
+        private const val WA_ANIM_LEGACY_STAMP_VERSION = "v1"
+        private const val WA_ANIM_STAMP_VERSION = "v2"
         private const val FONTS_DIR_NAME = "custom_fonts"
 
         const val MIN_STICKERS_PER_PACK = 3
-        const val MAX_STICKERS_PER_PACK = 30
+        const val MAX_STICKERS_PER_PACK = 30 // WhatsApp 2.26.49.97 hard-caps packs at 30 stickers; 31+ fails preview.
+        const val MAX_FONT_FILE_BYTES = 20L * 1024L * 1024L
         const val MAX_PACK_IDENTIFIER_LENGTH = 128
         const val MAX_PACK_NAME_LENGTH = 128
         const val MAX_METADATA_LENGTH = 128
@@ -1223,8 +1419,99 @@ class StickerRepository(
         private val ALLOWED_TRAY_EXTENSIONS = setOf("webp", "png")
         private val ALLOWED_AUDIO_EXTENSIONS = setOf("m4a", "opus")
         private val ALLOWED_FONT_EXTENSIONS = setOf("ttf", "otf")
+        // Lock order: always acquire STORAGE_LOCK before WA_CACHE_LOCK.
         private val STORAGE_LOCK = Any()
         private val WA_CACHE_LOCK = Any()
+
+        fun isSupportedFontExtension(name: String): Boolean {
+            val ext = name.trim().substringAfterLast('.', "").lowercase(Locale.ROOT)
+            return ext in ALLOWED_FONT_EXTENSIONS
+        }
+
+        fun validateFontFile(file: File): Boolean {
+            if (!isSupportedFontExtension(file.name)) return false
+            return validateFontFileContent(file)
+        }
+
+        private fun validateFontFileContent(file: File): Boolean {
+            if (!file.isFile) return false
+            if (file.length() !in 1L..MAX_FONT_FILE_BYTES) return false
+            if (!hasValidFontMagicHeader(file)) return false
+            return try {
+                // On Android devices, Typeface.createFromFile throws RuntimeException on invalid fonts.
+                // Under local JVM unit tests (isReturnDefaultValues=true), it returns null after the
+                // header check above succeeds.
+                Typeface.createFromFile(file)
+                true
+            } catch (_: RuntimeException) {
+                false
+            }
+        }
+
+        private fun hasValidFontMagicHeader(file: File): Boolean {
+            val header = ByteArray(4)
+            return try {
+                file.inputStream().use { input ->
+                    var readTotal = 0
+                    while (readTotal < header.size) {
+                        val n = input.read(header, readTotal, header.size - readTotal)
+                        if (n <= 0) return false
+                        readTotal += n
+                    }
+                }
+                val b0 = header[0].toInt() and 0xFF
+                val b1 = header[1].toInt() and 0xFF
+                val b2 = header[2].toInt() and 0xFF
+                val b3 = header[3].toInt() and 0xFF
+                val isSfntTrueType = b0 == 0x00 && b1 == 0x01 && b2 == 0x00 && b3 == 0x00
+                val tag = String(charArrayOf(b0.toChar(), b1.toChar(), b2.toChar(), b3.toChar()))
+                isSfntTrueType || tag == "OTTO" || tag == "true" || tag == "ttcf" || tag == "typ1"
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        private fun copyStreamCapped(input: InputStream, target: File, maxBytes: Long): Result<Long> {
+            return try {
+                var total = 0L
+                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                target.outputStream().use { output ->
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        total += read
+                        if (total > maxBytes) {
+                            return Result.failure(
+                                IllegalArgumentException("Font file exceeds ${maxBytes / (1024 * 1024)} MB limit.")
+                            )
+                        }
+                        output.write(buffer, 0, read)
+                    }
+                    output.flush()
+                }
+                Result.success(total)
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+
+        internal fun readCappedBytes(file: File, maxBytes: Int): ByteArray? {
+            val len = file.length()
+            if (len !in 1L..maxBytes.toLong()) return null
+            val out = ByteArrayOutputStream(len.toInt().coerceAtMost(maxBytes))
+            val buffer = ByteArray(8 * 1024)
+            var total = 0
+            BufferedInputStream(file.inputStream()).use { input ->
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    total += read
+                    if (total > maxBytes) return null
+                    out.write(buffer, 0, read)
+                }
+            }
+            return if (total > 0) out.toByteArray() else null
+        }
 
         private fun defaultStaticToAnimatedConvert(source: File, target: File): Result<Unit> {
             val res = StickerCoreBridge.convertStaticToAnimatedSticker(
@@ -1238,7 +1525,7 @@ class StickerRepository(
                 Result.failure(
                     IllegalStateException(
                         res.errorMessage
-                            ?: "Gagal mengonversi stiker statis '${source.name}' ke format animasi WhatsApp."
+                            ?: "Failed to convert static sticker '${source.name}' to animated WhatsApp format."
                     )
                 )
             }
