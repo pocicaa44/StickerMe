@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="StickerMe Logo">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1D2230" />
+      <stop offset="100%" stop-color="#111319" />
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#bg)" stroke="#31394D" stroke-width="2" />
+  <g transform="translate(64 64) scale(1.22) translate(-54 -54)">
+    <path
+      fill="none"
+      stroke="#FFFFFF"
+      stroke-width="4.19"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      d="M81.90,53.74A27.90,27.90 0 1,0 53.74,81.90A6.91,6.91 0 0,0 58.69,79.88L79.88,58.69A6.91,6.91 0 0,0 81.90,53.74Z" />
+    <path
+      fill="none"
+      stroke="#FFFFFF"
+      stroke-width="4.19"
+      stroke-linecap="butt"
+      stroke-linejoin="round"
+      d="M81.90,54.06L73.40,54.06A19.33,19.33 0 0,0 54.06,73.40L54.06,81.90" />
+    <path
+      fill="none"
+      stroke="#FFFFFF"
+      stroke-width="4.19"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      d="M45.39,64.99A23.64,23.64 0 0,0 55.94,65.04" />
+    <path
+      fill="#FFFFFF"
+      d="M43.75,48.08A2.79,4.19 -15 1,0 45.91,56.17A2.79,4.19 -15 1,0 43.75,48.08Z" />
+    <path
+      fill="#FFFFFF"
+      d="M59.92,43.75A2.79,4.19 -15 1,0 62.09,51.83A2.79,4.19 -15 1,0 59.92,43.75Z" />
+  </g>
+</svg>
