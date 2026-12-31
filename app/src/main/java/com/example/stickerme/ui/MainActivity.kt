@@ -501,6 +501,13 @@ fun MainAppNav(
 
     fun startExport(pack: StickerPack) {
         audioPlayer.stop()
+        if (pack.stickers.size < StickerRepository.MIN_STICKERS_PER_PACK) {
+            noticeDialog = NoticeDialogState(
+                title = context.getString(R.string.export_failed),
+                message = context.getString(R.string.export_min_stickers_message)
+            )
+            return
+        }
         val targets = WhatsAppExporter.getInstalledTargets(context)
         when {
             targets.isEmpty() -> {

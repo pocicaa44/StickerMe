@@ -22,3 +22,4 @@ All notable changes to **StickerMe** are documented here.
 - **Audio icon state:** Defaulted sticker audio tiles to muted (`VolumeOff`), switching to `VolumeUp` while playing and resetting automatically when stopped or ended.
 - **Custom font import:** Validated font bytes before rename (`.tmp` fix), invalidated typeface cache, and fixed text-layer Undo snackbar and `importFontHint` mapping.
 - **WhatsApp pack limit:** Kept `MAX_STICKERS_PER_PACK = 30` (WhatsApp `2.26.49.97` rejects 31+ stickers with `handleStickerPackPreviewResult/failed`).
+- **Export validation dialog:** Simplified the export failure dialog when a pack has fewer than 3 stickers (`Export failed` / `Add at least 3 stickers to export.` and `Ekspor gagal` / `Buat minimal 3 stiker untuk mengekspor.`).

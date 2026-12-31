@@ -106,7 +106,8 @@
     <string name="export_to_wa">Ekspor</string>
     <string name="export_success">Terkirim ke WhatsApp</string>
     <string name="export_cancelled">Ekspor dibatalkan</string>
-    <string name="export_failed">Gagal ekspor</string>
+    <string name="export_failed">Ekspor gagal</string>
+    <string name="export_min_stickers_message">Buat minimal 3 stiker untuk mengekspor.</string>
     <string name="export_not_ready_title">Belum siap ekspor</string>
     <string name="export_not_ready_message">Perbaiki dulu:</string>
     <string name="export_rejected_title">Ditolak WhatsApp</string>

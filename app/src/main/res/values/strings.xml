@@ -107,6 +107,7 @@
     <string name="export_success">Sent to WhatsApp</string>
     <string name="export_cancelled">Export cancelled</string>
     <string name="export_failed">Export failed</string>
+    <string name="export_min_stickers_message">Add at least 3 stickers to export.</string>
     <string name="export_not_ready_title">Can\'t export yet</string>
     <string name="export_not_ready_message">Fix these issues first:</string>
     <string name="export_rejected_title">Rejected by WhatsApp</string>
