@@ -1,125 +1,76 @@
 <div align="center">
 
-<img src="assets/logo.svg" alt="StickerMe Logo" width="128" height="128" />
+<img src="assets/logo.svg" alt="StickerMe Logo" width="112" height="112" />
 
 # StickerMe
 
-**Pembuat stiker WhatsApp modern berbasis Kotlin Jetpack Compose & Rust NDK/FFI.**<br />
-Buat stiker gambar statis, video animasi, suara (*audio sticker*), dan *mixed pack* dalam satu aplikasi ringan, tajam, dan siap ekspor langsung ke WhatsApp.
+**Open-source WhatsApp sticker maker for Android. No account, no login, offline-first, and lightweight.**
 
 <p>
-  <a href="https://github.com/pocicaa44/StickerMe/releases/tag/v1.0.0">
-    <img src="https://img.shields.io/badge/Release-v1.0.0-25D366?style=for-the-badge&logo=github&logoColor=white" alt="Release v1.0.0" />
+  <a href="https://github.com/pocicaa44/StickerMe/releases/latest">
+    <img src="https://img.shields.io/github/v/release/pocicaa44/StickerMe?style=flat-square&color=25D366" alt="Latest Release" />
   </a>
-  <img src="https://img.shields.io/badge/Android-7.0%2B%20(API%2024--36)-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Android 7.0+" />
-  <img src="https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white" alt="Kotlin Jetpack Compose" />
-  <img src="https://img.shields.io/badge/Rust-NDK%20%2F%20FFI-DEA584?style=for-the-badge&logo=rust&logoColor=111319" alt="Rust NDK/FFI" />
+  <img src="https://img.shields.io/badge/Android-7.0%2B%20(API%2024--36)-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android 7.0+" />
+  <img src="https://img.shields.io/badge/Kotlin-Compose-7F52FF?style=flat-square&logo=kotlin&logoColor=white" alt="Kotlin Compose" />
+  <img src="https://img.shields.io/badge/Rust-JNI-DEA584?style=flat-square&logo=rust&logoColor=111319" alt="Rust JNI" />
+  <img src="https://img.shields.io/badge/License-MIT-blue?style=flat-square" alt="License MIT" />
 </p>
 
 <p>
-  <a href="https://github.com/pocicaa44/StickerMe/releases/latest"><strong>Unduh APK Terbaru</strong></a> ·
-  <a href="#-fitur-utama">Fitur Utama</a> ·
-  <a href="#-arsitektur--performa">Arsitektur</a> ·
-  <a href="#-cara-build-dari-source">Cara Build</a>
+  <a href="https://github.com/pocicaa44/StickerMe/releases/latest"><strong>Download APK</strong></a> ·
+  <a href="#why-stickerme">Why StickerMe</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#tech-stack">Tech Stack</a> ·
+  <a href="#build-from-source">Build</a>
 </p>
 
 </div>
 
 ---
 
-## ✨ Tentang StickerMe
+## Why StickerMe
 
-**StickerMe** dirancang untuk membuat dan mengelola pack stiker WhatsApp langsung di perangkat Android tanpa server eksternal dan tanpa kompromi pada performa maupun kompatibilitas validator WhatsApp.
+- **No account or login.** Open the app and make stickers immediately.
+- **100% offline.** Media processing, audio trimming, and WebP encoding run locally on your device. No servers, no uploads, no tracking.
+- **Open-source.** Inspect the code, build it yourself, or contribute.
+- **Lightweight.** Critical image and WebP work runs in a small stripped Rust native library (`libsticker_core.so`, `arm64-v8a` & `armeabi-v7a`).
 
-Seluruh pemrosesan media kritis — *crop*, *resize*, *alpha compositing*, *encoding* Static/Animated WebP, RIFF re-mux untuk pack campuran, dan validasi file — dijalankan di library native **Rust (`sticker_core`)** yang dikompilasi dalam mode `--release` (`opt-level = 3`, LTO, stripped, 16 KB page-size aligned).
+## Features
 
----
+- **Regular & animated stickers:** Create static (`512×512`, ≤ 100 KB) and animated (`512×512`, ≤ 500 KB) WebP stickers.
+- **Mixed packs:** Combine image and video stickers in one pack (up to 30 stickers per pack, per WhatsApp's limit). Static stickers are adapted automatically on export.
+- **1:1 crop & center snapping:** Pan, zoom, and align images or videos with visual snap guides and strict 1:1 edge clipping.
+- **Video & audio trimmer:** Pick source videos or audio up to 30 minutes (zero-copy `content://` access) and trim clips up to 10 seconds with a windowed filmstrip and waveform scrubber.
+- **Custom audio in both editors:** Attach `.m4a` AAC-LC audio sidecars (≤ 256 KB, ≤ 10,000 ms) to regular or animated stickers. Sticker tiles default to muted (`VolumeOff`) and toggle cleanly during playback.
+- **Text overlay & custom fonts:** Single-line unwrapped text (manual newlines only), clean 1:1 overflow clipping matching `512×512` export, drag-to-delete, and `.ttf`/`.otf` font import with live preview in Settings and the editor.
+- **Direct WhatsApp export:** Implements the official `StickerContentProvider` contract with automatic `96×96` tray icon generation and validation.
+- **Settings, themes & languages:** Material 3 theming (`System` / `Light` / `Dark`), instant language switching (`System` / `English` / `Bahasa Indonesia`), storage usage + cache cleaner, and one-tap data reset.
 
-## 🚀 Fitur Utama
+## Tech Stack
 
-| Fitur | Ringkasan |
-| :--- | :--- |
-| **Mixed Pack (Gambar + Video)** | Satu pack dapat berisi stiker **gambar statis** dan **video animasi** sekaligus. Saat diekspor ke WhatsApp, stiker statis otomatis diadaptasi secara *lossless* (RIFF re-mux `wa_anim_cache` 2×500 ms `ANMF`) agar lolos 100% validator WhatsApp tanpa mengubah file asli. |
-| **Video Panjang hingga 30 Menit** | Pilih video hingga **30 menit** langsung dari `content://` URI (**zero-copy**, tanpa menyalin ratusan MB ke cache). Untuk video `> 60 detik`, trimmer otomatis beralih ke **windowed filmstrip `30s`** lengkap dengan *overview jump scrubber*, tombol geser `15s`, dan format waktu `MM:SS.s`. |
-| **Audio Sticker (Sound Sticker)** | Sertakan audio langsung dari rentang potongan video (`.m4a` AAC-LC `<= 256 KB`, tanpa atom `edts`/`elst`). Batas jumlah frame AAC dikunci presisi secara matematis sehingga tidak pernah melewati batas `10,000 ms` WhatsApp. |
-| **Editor Gambar & Video Lengkap** | Crop/pan/zoom presisi dengan *center snapping*, layer teks & emoji interaktif, kustomisasi gaya teks + impor font sendiri (`.ttf`/`.otf`), drag-to-delete, serta pratinjau transparan gelap tanpa bingkai putih. |
-| **Edit Nama Pack Reaktif** | Ubah nama pack langsung dari kartu pack di Home maupun header/menu Pack Detail dengan validasi real-time (`1..128` karakter). `identifier` pack tetap *immutable*, `image_data_version` otomatis naik, dan langsung sinkron dengan `StickerContentProvider`. |
-| **Ekspor Langsung ke WhatsApp** | Terintegrasi dengan protokol resmi `WhatsApp/stickers` (`StickerContentProvider`, validasi ukuran/dimensi/durasi, tray icon `96×96` WebP `< 50 KB`, dukungan 3–30 stiker per pack). |
-| **Material 3 Expressive & Anti-Jank** | Grid stiker `1:1` presisi dengan sudut tegas proporsional (`6/8/12/14/16.dp`), *Dynamic Color*, **Pills Up FAB Menu**, Coil 3 *bounded cache* & *downsampling*, serta animasi/gestur berbasis `graphicsLayer`. |
-| **Adaptive Icon Dynamic Material Dark** | Ikon adaptif Android 12+ (`values-v31`) yang mengikuti palet gelap sistem Material You, dukungan `<monochrome>` untuk Android 13+ *Themed Icons*, dan fallback PNG lengkap (`mdpi`–`xxxhdpi`). |
+- **Android UI:** Kotlin, Jetpack Compose, Material 3, Coil 3, Media3 ExoPlayer
+- **Native Core (`sticker_core/`):** Rust + `libwebp` over JNI (`opt-level = 3`, LTO, stripped, 16 KB ELF page-size aligned)
+- **Min / Target SDK:** Android 7.0 (API 24) / API 36
 
----
+## Download & Build
 
-## ⚡ Arsitektur & Performa
+### Download
+Grab **`stickerme-app-release.apk`** from the [latest GitHub Release](https://github.com/pocicaa44/StickerMe/releases/latest) and install it on Android 7.0+.
 
-```text
-StickerMe/
-├── app/                         # Aplikasi Android (Kotlin, Jetpack Compose, Material 3)
-│   └── src/main/
-│       ├── java/com/example/stickerme/
-│       │   ├── data/            # StickerModels, StickerRepository, cache wa_anim_cache
-│       │   ├── engine/          # VideoThumbnailExtractor (MediaCodec), StickerAudioProcessor, StickerTextRenderer
-│       │   ├── native/          # Bridge JNI -> libsticker_core.so
-│       │   ├── provider/        # StickerContentProvider (protokol resmi WhatsApp)
-│       │   ├── ui/              # Home, Pack Detail, Image/Video Editor, Pills Up FAB Menu
-│       │   └── utils/           # DurationValidator, WhatsAppExportValidator, WhatsAppExporter
-│       ├── jniLibs/             # Native library Rust --release (arm64-v8a & armeabi-v7a)
-│       └── res/                 # Adaptive icon (values-v31, monochrome, legacy mipmap-*)
-├── sticker_core/                # Engine pemrosesan media & WebP (Rust + libwebp-sys)
-│   ├── src/                     # crop.rs, webp_encode.rs, pipeline.rs, validators.rs, jni_bridge.rs, atomic.rs
-│   └── build-android.ps1        # Skrip build NDK --release untuk kedua ABI
-├── assets/logo.svg              # Logo vektor resmi untuk dokumentasi
-└── gradle/libs.versions.toml    # Gradle Version Catalog
-```
+> **Note:** Release APKs are currently signed with the project's default debug keystore (`app/build.gradle.kts`).
 
-### Sorotan Optimasi Native & UI
-- **Rust Animated WebP Encoder:** `opt-level = 3`, paralelisasi frame via `std::thread::scope`, resize `Triangle`, alpha compositing integer eksak, pencarian kualitas *binary search* `method = 2`, serta *fast-path* untuk frame identik (menjamin `>= 2` chunk `ANMF` agar tidak ditolak WhatsApp dan **~19.8× lebih cepat** pada klip statis).
-- **Zero-Copy Video Pipeline:** `MediaExtractor` + hardware `MediaCodec` (`YUV_420_888`) langsung seek ke `startUs`, fallback aman ke `MediaMetadataRetriever`, dan filmstrip `LruCache 16 MB` (`getScaledFrameAtTime`).
-- **Tersertifikasi Spesifikasi WhatsApp:**
-  - Static WebP: `512×512`, `<= 100 KB`
-  - Animated WebP: `512×512`, `<= 500 KB`, `>= 2` frame `ANMF`, tiap frame `>= 8 ms`, total durasi `<= 10,000 ms`
-  - Tray icon: `96×96` WebP, `<= 50 KB`
-  - Audio sidecar: `.m4a` AAC-LC `<= 256 KB`, total `mvhd` `ceil(duration) <= 10,000 ms`, tanpa `edts`/`elst`
-
----
-
-## 📥 Instalasi
-
-1. Buka halaman [Releases v1.0.0](https://github.com/pocicaa44/StickerMe/releases/tag/v1.0.0).
-2. Unduh **`stickerme-app-release.apk`** (`~6.8 MB`, mendukung `arm64-v8a` dan `armeabi-v7a`).
-3. Instal di perangkat Android **7.0 (API 24) atau lebih baru** (izinkan instalasi dari sumber tidak dikenal jika diminta).
-
-> **Catatan:** Rilis `v1.0.0` saat ini ditandatangani menggunakan *debug keystore* bawaan konfigurasi proyek (`app/build.gradle.kts`).
-
----
-
-## 🛠️ Cara Build dari Source
-
-### Prasyarat
-- **JDK 17+** & **Android SDK** (`compileSdk 37`, `targetSdk 36`, `minSdk 24`)
-- **Android NDK** (`28.2.x` atau kompatibel) & **Rust** dengan target `aarch64-linux-android` dan `armv7-linux-androideabi` *(opsional jika memakai `.so` bawaan di `app/src/main/jniLibs/`)*
-
-### 1. Build Library Native Rust (`--release`)
+### Build from source
 ```powershell
+# 1. Test & build Rust native libraries (--release)
 cd sticker_core
 cargo test --release
 .\build-android.ps1 -Profile release
+
+# 2. Run JVM unit tests & build release APK
+cd ..
+.\gradlew.bat testDebugUnitTest assembleRelease
 ```
 
-### 2. Test & Build APK
-```powershell
-# Unit tests JVM (54 tests)
-.\gradlew.bat testDebugUnitTest
+## License
 
-# Debug APK
-.\gradlew.bat assembleDebug
-
-# Release APK (R8 minified & resource-shrunk)
-.\gradlew.bat assembleRelease
-```
-
----
-
-## 📄 Kontribusi & Lisensi
-
-Issue dan pull request sangat dipersilakan untuk perbaikan bug maupun peningkatan fitur. Silakan sertakan hasil `cargo test --release` dan `.\gradlew.bat testDebugUnitTest` saat mengajukan perubahan.
+MIT License — see [LICENSE](LICENSE).
