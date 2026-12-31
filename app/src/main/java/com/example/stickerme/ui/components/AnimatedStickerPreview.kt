@@ -27,6 +27,10 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -56,6 +60,7 @@ private const val DISK_CACHE_MAX_BYTES = 32L * 1024L * 1024L
 private const val MEMORY_CACHE_PERCENT = 0.20
 private const val MAX_STICKER_DECODE_PX = 512
 private const val DEFAULT_FALLBACK_DECODE_PX = 256
+private const val DEFAULT_ERROR_LABEL = "Failed"
 
 /**
  * Single app-wide Coil 3 ImageLoader configured with animated WebP/GIF support
@@ -118,6 +123,10 @@ fun ProvideStickerImageLoader(content: @Composable () -> Unit) {
  * Displays a local sticker or tray icon using Coil 3 with infinite looping for animated WebP
  * (API 28+ native ImageDecoder), ContentScale.Fit, versioned cache invalidation, and visible
  * loading/error states.
+ *
+ * When [clipShape] is anything other than [RectangleShape], the content subtree (background,
+ * static/animated WebP drawable, and fallback) is composited offscreen and clipped to [clipShape]
+ * so rounded corners stay crisp even on API 28-30 hardware layers.
  */
 @Composable
 fun AnimatedStickerPreview(
@@ -127,9 +136,10 @@ fun AnimatedStickerPreview(
     cacheBustToken: Long = 0L,
     backgroundColor: Color = Color.Transparent,
     placeholderIcon: ImageVector = Icons.Rounded.BrokenImage,
-    errorLabel: String? = null,
+    errorLabel: String? = DEFAULT_ERROR_LABEL,
     targetSizeDp: Dp? = null,
-    cacheKeyHint: String? = null
+    cacheKeyHint: String? = null,
+    clipShape: Shape = RectangleShape
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -154,14 +164,26 @@ fun AnimatedStickerPreview(
         }
     }
 
+    val clipModifier = if (clipShape != RectangleShape) {
+        Modifier.graphicsLayer {
+            shape = clipShape
+            clip = true
+            compositingStrategy = CompositingStrategy.Offscreen
+        }
+    } else {
+        Modifier
+    }
+
     BoxWithConstraints(
-        modifier = modifier.background(backgroundColor),
+        modifier = modifier
+            .then(clipModifier)
+            .background(backgroundColor),
         contentAlignment = Alignment.Center
     ) {
         if (fileInfo == null) {
             PreviewFallback(
                 icon = placeholderIcon,
-                label = errorLabel,
+                label = if (filePath.isBlank()) null else errorLabel,
                 contentDescription = contentDescription
             )
             return@BoxWithConstraints
@@ -231,7 +253,7 @@ fun AnimatedStickerPreview(
             is AsyncImagePainter.State.Error -> {
                 PreviewFallback(
                     icon = Icons.Rounded.BrokenImage,
-                    label = errorLabel ?: "Gagal",
+                    label = errorLabel,
                     contentDescription = contentDescription
                 )
             }

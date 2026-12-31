@@ -39,9 +39,113 @@ class DurationValidatorTest {
             DurationValidator.validate(1_800_001L)
         )
         assertEquals(
-            "Video maksimal 30 menit",
+            "Maximum video duration is 30 minutes",
             DurationValidator.validationErrorMessage(DurationValidator.ValidationResult.TooLong)
         )
+    }
+
+    @Test
+    fun sourceAudio_validatesBounds500msTo30Minutes() {
+        assertEquals(
+            DurationValidator.ValidationResult.InvalidDuration,
+            DurationValidator.validateAudioDuration(0L)
+        )
+        assertEquals(
+            DurationValidator.ValidationResult.InvalidDuration,
+            DurationValidator.validateAudioDuration(-500L)
+        )
+        assertEquals(
+            DurationValidator.ValidationResult.TooShort,
+            DurationValidator.validateAudioDuration(499L)
+        )
+        assertEquals(
+            DurationValidator.ValidationResult.Valid,
+            DurationValidator.validateAudioDuration(500L)
+        )
+        assertEquals(
+            DurationValidator.ValidationResult.Valid,
+            DurationValidator.validateAudioDuration(1_799_000L)
+        )
+        assertEquals(
+            DurationValidator.ValidationResult.Valid,
+            DurationValidator.validateAudioDuration(1_800_000L)
+        )
+        assertEquals(
+            DurationValidator.ValidationResult.TooLong,
+            DurationValidator.validateAudioDuration(1_800_001L)
+        )
+        assertEquals(
+            DurationValidator.MAX_SOURCE_AUDIO_ERROR_MESSAGE,
+            DurationValidator.audioValidationErrorMessage(DurationValidator.ValidationResult.TooLong)
+        )
+        assertEquals(
+            "Maximum audio duration is 30 minutes",
+            DurationValidator.MAX_SOURCE_AUDIO_ERROR_MESSAGE
+        )
+        assertEquals(
+            null,
+            DurationValidator.audioValidationErrorMessage(DurationValidator.ValidationResult.Valid)
+        )
+    }
+
+    @Test
+    fun audioTrimClamping_enforces500To10000MsIncluding20MinuteOffset() {
+        val thirtyMinutesMs = DurationValidator.MAX_SOURCE_AUDIO_DURATION_MS
+        val twentyMinutesMs = 1_200_000L
+
+        val exactTenSec = DurationValidator.clampTrimRange(
+            startMs = twentyMinutesMs,
+            endMs = twentyMinutesMs + 10_000L,
+            videoDurationMs = thirtyMinutesMs
+        )
+        assertEquals(TrimRange(1_200_000L, 1_210_000L), exactTenSec)
+        assertEquals(10_000L, exactTenSec.durationMs)
+
+        val oversized = DurationValidator.clampTrimRange(
+            startMs = twentyMinutesMs,
+            endMs = twentyMinutesMs + 18_500L,
+            videoDurationMs = thirtyMinutesMs
+        )
+        assertEquals(TrimRange(1_200_000L, 1_210_000L), oversized)
+        assertEquals(10_000L, oversized.durationMs)
+
+        val undersized = DurationValidator.clampTrimRange(
+            startMs = twentyMinutesMs,
+            endMs = twentyMinutesMs + 250L,
+            videoDurationMs = thirtyMinutesMs
+        )
+        assertEquals(TrimRange(1_200_000L, 1_200_500L), undersized)
+        assertEquals(500L, undersized.durationMs)
+
+        val clampedAtEnd = DurationValidator.clampTrimRange(
+            startMs = thirtyMinutesMs - 200L,
+            endMs = thirtyMinutesMs + 5_000L,
+            videoDurationMs = thirtyMinutesMs
+        )
+        assertEquals(TrimRange(1_799_500L, 1_800_000L), clampedAtEnd)
+        assertEquals(500L, clampedAtEnd.durationMs)
+
+        val draggedRight = DurationValidator.dragRightHandle(
+            currentStartMs = twentyMinutesMs,
+            newEndMs = twentyMinutesMs + 25_000L,
+            videoDurationMs = thirtyMinutesMs
+        )
+        assertEquals(TrimRange(1_200_000L, 1_210_000L), draggedRight)
+
+        val draggedLeft = DurationValidator.dragLeftHandle(
+            newStartMs = twentyMinutesMs + 9_900L,
+            currentEndMs = twentyMinutesMs + 10_000L,
+            videoDurationMs = thirtyMinutesMs
+        )
+        assertEquals(TrimRange(1_209_500L, 1_210_000L), draggedLeft)
+
+        val slid = DurationValidator.slideWindow(
+            deltaMs = 30_000L,
+            currentStartMs = twentyMinutesMs,
+            currentEndMs = twentyMinutesMs + 5_000L,
+            videoDurationMs = thirtyMinutesMs
+        )
+        assertEquals(TrimRange(1_230_000L, 1_235_000L), slid)
     }
 
     @Test

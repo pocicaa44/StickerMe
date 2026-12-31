@@ -14,6 +14,12 @@ import java.io.File
 import java.io.InputStream
 import java.util.Locale
 
+enum class PackNameError {
+    EMPTY,
+    TOO_LONG,
+    CONTROL_CHARS
+}
+
 @Immutable
 data class StickerItem(
     val id: String,
@@ -1238,18 +1244,21 @@ class StickerRepository(
             }
         }
 
-        fun validatePackName(raw: String): String? {
+        fun validatePackNameError(raw: String): PackNameError? {
             val trimmed = raw.trim()
-            if (trimmed.isEmpty()) {
-                return "Nama pack tidak boleh kosong."
+            return when {
+                trimmed.isEmpty() -> PackNameError.EMPTY
+                trimmed.length > MAX_PACK_NAME_LENGTH -> PackNameError.TOO_LONG
+                trimmed.any { it.isISOControl() } -> PackNameError.CONTROL_CHARS
+                else -> null
             }
-            if (trimmed.length > MAX_PACK_NAME_LENGTH) {
-                return "Nama pack maksimal $MAX_PACK_NAME_LENGTH karakter."
-            }
-            if (trimmed.any { it.isISOControl() }) {
-                return "Nama pack tidak boleh mengandung karakter kontrol."
-            }
-            return null
+        }
+
+        fun validatePackName(raw: String): String? = when (validatePackNameError(raw)) {
+            null -> null
+            PackNameError.EMPTY -> "Pack name cannot be empty."
+            PackNameError.TOO_LONG -> "Pack name must be at most $MAX_PACK_NAME_LENGTH characters."
+            PackNameError.CONTROL_CHARS -> "Pack name cannot contain control characters."
         }
 
         fun isValidPackIdentifier(identifier: String): Boolean {

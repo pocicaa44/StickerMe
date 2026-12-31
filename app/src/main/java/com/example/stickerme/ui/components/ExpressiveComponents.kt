@@ -32,11 +32,13 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
+import com.example.stickerme.R
 import com.example.stickerme.data.StickerRepository
 
 /**
@@ -48,7 +50,7 @@ fun ExpressiveValidationAlertDialog(
     title: String,
     message: String? = null,
     reasons: List<String> = emptyList(),
-    confirmText: String = "OK",
+    confirmText: String = stringResource(R.string.ok),
     dismissText: String? = null,
     onConfirm: (() -> Unit)? = null,
     onDismiss: () -> Unit,
@@ -136,7 +138,7 @@ fun ExpressiveConfirmDialog(
     title: String,
     message: String,
     confirmText: String,
-    dismissText: String = "Batal",
+    dismissText: String = stringResource(R.string.cancel),
     isDestructive: Boolean = false,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit
@@ -238,7 +240,15 @@ fun RenamePackDialog(
     }
     val focusRequester = remember { FocusRequester() }
     val trimmed = nameField.text.trim()
-    val validationError = StickerRepository.validatePackName(nameField.text)
+    val validationError = when {
+        trimmed.isEmpty() -> stringResource(R.string.pack_name_empty_error)
+        trimmed.length > StickerRepository.MAX_PACK_NAME_LENGTH -> stringResource(
+            R.string.pack_name_too_long_error,
+            StickerRepository.MAX_PACK_NAME_LENGTH
+        )
+        trimmed.any { it.isISOControl() } -> stringResource(R.string.pack_name_control_chars_error)
+        else -> null
+    }
     val canSave = validationError == null
 
     LaunchedEffect(Unit) {
@@ -249,7 +259,7 @@ fun RenamePackDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
-                text = "Ubah Nama Pack",
+                text = stringResource(R.string.rename_pack_title),
                 style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold)
             )
         },
@@ -257,7 +267,7 @@ fun RenamePackDialog(
             OutlinedTextField(
                 value = nameField,
                 onValueChange = { nameField = it },
-                label = { Text("Nama Pack") },
+                label = { Text(stringResource(R.string.pack_name_label)) },
                 singleLine = true,
                 isError = validationError != null,
                 shape = RoundedCornerShape(12.dp),
@@ -283,7 +293,11 @@ fun RenamePackDialog(
                             modifier = Modifier.weight(1f)
                         )
                         Text(
-                            text = "${trimmed.length}/${StickerRepository.MAX_PACK_NAME_LENGTH}",
+                            text = stringResource(
+                                R.string.pack_name_counter,
+                                trimmed.length,
+                                StickerRepository.MAX_PACK_NAME_LENGTH
+                            ),
                             color = if (trimmed.length > StickerRepository.MAX_PACK_NAME_LENGTH) {
                                 MaterialTheme.colorScheme.error
                             } else {
@@ -303,7 +317,7 @@ fun RenamePackDialog(
                 enabled = canSave,
                 shape = RoundedCornerShape(12.dp)
             ) {
-                Text("Simpan")
+                Text(stringResource(R.string.save))
             }
         },
         dismissButton = {
@@ -311,7 +325,7 @@ fun RenamePackDialog(
                 onClick = onDismiss,
                 shape = RoundedCornerShape(12.dp)
             ) {
-                Text("Batal")
+                Text(stringResource(R.string.cancel))
             }
         },
         shape = MaterialTheme.shapes.extraLarge,

@@ -6,13 +6,14 @@ import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
 import android.util.Log
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -49,14 +50,15 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesomeMotion
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Collections
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FontDownload
-import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
@@ -111,11 +113,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.os.LocaleListCompat
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.stickerme.R
+import com.example.stickerme.data.PackNameError
 import com.example.stickerme.data.StickerItem
 import com.example.stickerme.data.StickerPack
 import com.example.stickerme.data.StickerRepository
@@ -146,8 +150,7 @@ private const val TAG = "MainActivity"
 
 private enum class StickerPickKind {
     STATIC_IMAGE,
-    ANIMATED_VIDEO,
-    AUDIO_STICKER
+    ANIMATED_VIDEO
 }
 
 private sealed class ActiveEditor {
@@ -162,14 +165,14 @@ private data class NoticeDialogState(
     val title: String,
     val message: String? = null,
     val reasons: List<String> = emptyList(),
-    val confirmText: String = "OK",
+    val confirmText: String? = null,
     val dismissText: String? = null,
     val onConfirm: (() -> Unit)? = null
 )
 
 @Immutable
 private data class PackTypeMeta(
-    val label: String,
+    val labelResId: Int,
     val isMixed: Boolean,
     val isAnimated: Boolean,
     val isEmpty: Boolean
@@ -177,32 +180,32 @@ private data class PackTypeMeta(
 
 private fun packTypeMeta(pack: StickerPack): PackTypeMeta = when {
     pack.stickers.isEmpty() -> PackTypeMeta(
-        label = "Kosong",
+        labelResId = R.string.pack_type_empty,
         isMixed = false,
         isAnimated = false,
         isEmpty = true
     )
     pack.isMixedPack -> PackTypeMeta(
-        label = "Campuran",
+        labelResId = R.string.pack_type_mixed,
         isMixed = true,
         isAnimated = true,
         isEmpty = false
     )
     pack.isEffectivelyAnimated -> PackTypeMeta(
-        label = "Animasi",
+        labelResId = R.string.pack_type_animated,
         isMixed = false,
         isAnimated = true,
         isEmpty = false
     )
     else -> PackTypeMeta(
-        label = "Statis",
+        labelResId = R.string.pack_type_static,
         isMixed = false,
         isAnimated = false,
         isEmpty = false
     )
 }
 
-class MainActivity : ComponentActivity() {
+class MainActivity : AppCompatActivity() {
     private lateinit var repository: StickerRepository
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -262,6 +265,7 @@ fun MainAppNav(repository: StickerRepository) {
     var createPackPendingKind by remember { mutableStateOf<StickerPickKind?>(null) }
 
     var showAddFontDialog by remember { mutableStateOf(false) }
+    var showLanguageMenu by remember { mutableStateOf(false) }
     var showPackMenu by remember { mutableStateOf(false) }
     var packToRename by remember { mutableStateOf<StickerPack?>(null) }
     var packToDelete by remember { mutableStateOf<StickerPack?>(null) }
@@ -269,7 +273,6 @@ fun MainAppNav(repository: StickerRepository) {
     var viewingSticker by remember { mutableStateOf<StickerItem?>(null) }
 
     var pendingPickPackId by remember { mutableStateOf<String?>(null) }
-    var pendingPickKind by remember { mutableStateOf<StickerPickKind?>(null) }
     var packChooserKind by remember { mutableStateOf<StickerPickKind?>(null) }
     var isInspectingVideo by remember { mutableStateOf(false) }
     var isExporting by remember { mutableStateOf(false) }
@@ -295,7 +298,9 @@ fun MainAppNav(repository: StickerRepository) {
                     viewingSticker = currentPack?.stickers?.firstOrNull { it.id == currentSticker.id }
                 }
             }.onFailure { err ->
-                loadError = repository.lastLoadError ?: err.message ?: "Gagal memuat data pack stiker."
+                loadError = repository.lastLoadError
+                    ?: err.message
+                    ?: context.getString(R.string.home_load_failed)
                 Log.e(TAG, "Failed to reload sticker packs", err)
             }
         }
@@ -305,7 +310,9 @@ fun MainAppNav(repository: StickerRepository) {
         val err = audioLastError
         if (!err.isNullOrBlank()) {
             Log.e(TAG, "Audio preview error: $err")
-            snackbarHostState.showSnackbar("Audio gagal diputar: $err")
+            snackbarHostState.showSnackbar(
+                context.getString(R.string.sticker_audio_play_failed, err)
+            )
         }
     }
 
@@ -324,43 +331,43 @@ fun MainAppNav(repository: StickerRepository) {
         }
     }
 
-    val exportLauncher = WhatsAppExporter.rememberExportLauncher { result ->
+    val exportLauncher = WhatsAppExporter.rememberExportLauncher(repository = repository) { result ->
         isExporting = false
         when (result) {
             is ExportResult.Success -> {
                 scope.launch {
-                    snackbarHostState.showSnackbar("Pack berhasil dikirim ke WhatsApp!")
+                    snackbarHostState.showSnackbar(context.getString(R.string.export_success))
                 }
             }
             is ExportResult.ValidationFailed -> {
                 noticeDialog = NoticeDialogState(
-                    title = "Belum Siap Ekspor",
-                    message = "Perbaiki hal berikut sebelum mengekspor ke WhatsApp:",
+                    title = context.getString(R.string.export_not_ready_title),
+                    message = context.getString(R.string.export_not_ready_message),
                     reasons = result.reasons
                 )
             }
             is ExportResult.WhatsAppRejected -> {
                 Log.e(TAG, "WhatsApp rejected pack: ${result.message}")
                 noticeDialog = NoticeDialogState(
-                    title = "Ditolak oleh WhatsApp",
+                    title = context.getString(R.string.export_rejected_title),
                     message = result.message
                 )
             }
             is ExportResult.Cancelled -> {
                 scope.launch {
-                    snackbarHostState.showSnackbar("Ekspor dibatalkan.")
+                    snackbarHostState.showSnackbar(context.getString(R.string.export_cancelled))
                 }
             }
             is ExportResult.NoWhatsAppInstalled -> {
                 noticeDialog = NoticeDialogState(
-                    title = "WhatsApp Tidak Ditemukan",
-                    message = "Install WhatsApp atau WhatsApp Business untuk menambahkan pack stiker ini."
+                    title = context.getString(R.string.export_no_wa_title),
+                    message = context.getString(R.string.export_no_wa_installed)
                 )
             }
             is ExportResult.Error -> {
                 Log.e(TAG, "Export error: ${result.message}")
                 noticeDialog = NoticeDialogState(
-                    title = "Gagal Ekspor",
+                    title = context.getString(R.string.export_failed),
                     message = result.message
                 )
             }
@@ -373,8 +380,8 @@ fun MainAppNav(repository: StickerRepository) {
         when {
             targets.isEmpty() -> {
                 noticeDialog = NoticeDialogState(
-                    title = "WhatsApp Tidak Ditemukan",
-                    message = "Install WhatsApp atau WhatsApp Business untuk mengekspor pack stiker."
+                    title = context.getString(R.string.export_no_wa_title),
+                    message = context.getString(R.string.export_no_wa_to_export)
                 )
             }
             targets.size > 1 -> {
@@ -404,16 +411,8 @@ fun MainAppNav(repository: StickerRepository) {
         }
     }
 
-    fun openVideoPicker(packId: String, kind: StickerPickKind) {
+    fun openVideoPicker(packId: String) {
         pendingPickPackId = packId
-        pendingPickKind = kind
-        if (kind == StickerPickKind.AUDIO_STICKER) {
-            scope.launch {
-                snackbarHostState.showSnackbar(
-                    "Pilih video bersuara (maks 30 menit). Aktifkan 'Gunakan Audio' di editor."
-                )
-            }
-        }
         videoPickerHolder.launch?.invoke(
             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
         )
@@ -423,22 +422,35 @@ fun MainAppNav(repository: StickerRepository) {
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? ->
         val targetPackId = pendingPickPackId
-        val kind = pendingPickKind ?: StickerPickKind.ANIMATED_VIDEO
         if (uri != null && targetPackId != null) {
             isInspectingVideo = true
             scope.launch {
                 val durationResult = probeVideoDurationMs(context, uri)
                 isInspectingVideo = false
                 durationResult.onSuccess { durationMs ->
-                    if (durationMs > DurationValidator.MAX_SOURCE_VIDEO_DURATION_MS) {
+                    val validation = DurationValidator.validate(durationMs)
+                    if (validation !is DurationValidator.ValidationResult.Valid) {
+                        val errorMessage = when (validation) {
+                            DurationValidator.ValidationResult.TooLong ->
+                                context.getString(R.string.video_max_duration)
+                            DurationValidator.ValidationResult.TooShort ->
+                                context.getString(R.string.video_min_duration)
+                            DurationValidator.ValidationResult.InvalidDuration ->
+                                context.getString(R.string.video_invalid_duration)
+                            DurationValidator.ValidationResult.Valid -> ""
+                        }
                         noticeDialog = NoticeDialogState(
-                            title = "Durasi Melebihi Batas",
-                            message = context.getString(R.string.video_max_duration),
-                            confirmText = context.getString(R.string.pick_another_video),
-                            dismissText = "Tutup",
+                            title = if (validation is DurationValidator.ValidationResult.TooLong) {
+                                context.getString(R.string.video_duration_exceeded_title)
+                            } else {
+                                context.getString(R.string.video_unreadable_title)
+                            },
+                            message = errorMessage,
+                            confirmText = context.getString(R.string.editor_pick_another_video),
+                            dismissText = context.getString(R.string.close),
                             onConfirm = {
                                 noticeDialog = null
-                                openVideoPicker(targetPackId, kind)
+                                openVideoPicker(targetPackId)
                             }
                         )
                     } else {
@@ -447,13 +459,13 @@ fun MainAppNav(repository: StickerRepository) {
                     }
                 }.onFailure { err ->
                     noticeDialog = NoticeDialogState(
-                        title = "Video Tidak Dapat Dibaca",
+                        title = context.getString(R.string.video_unreadable_title),
                         message = err.message ?: context.getString(R.string.video_read_error),
-                        confirmText = context.getString(R.string.pick_another_video),
-                        dismissText = "Tutup",
+                        confirmText = context.getString(R.string.editor_pick_another_video),
+                        dismissText = context.getString(R.string.close),
                         onConfirm = {
                             noticeDialog = null
-                            openVideoPicker(targetPackId, kind)
+                            openVideoPicker(targetPackId)
                         }
                     )
                 }
@@ -468,21 +480,23 @@ fun MainAppNav(repository: StickerRepository) {
     fun requestPickForPack(pack: StickerPack, kind: StickerPickKind) {
         if (pack.stickers.size >= StickerRepository.MAX_STICKERS_PER_PACK) {
             noticeDialog = NoticeDialogState(
-                title = "Pack Sudah Penuh",
-                message = "Pack '${pack.name}' sudah mencapai batas maksimal " +
-                    "${StickerRepository.MAX_STICKERS_PER_PACK} stiker."
+                title = context.getString(R.string.pack_full_title),
+                message = context.getString(
+                    R.string.pack_full_message,
+                    pack.name,
+                    StickerRepository.MAX_STICKERS_PER_PACK
+                )
             )
             return
         }
 
         pendingPickPackId = pack.identifier
-        pendingPickKind = kind
         if (kind == StickerPickKind.STATIC_IMAGE) {
             imagePickerLauncher.launch(
                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
             )
         } else {
-            openVideoPicker(pack.identifier, kind)
+            openVideoPicker(pack.identifier)
         }
     }
 
@@ -513,10 +527,13 @@ fun MainAppNav(repository: StickerRepository) {
     }
 
     val isEditing = activeEditor != null
-    val labelStatic = stringResource(R.string.fab_static_image)
-    val labelVideo = stringResource(R.string.fab_animated_video)
-    val labelAudio = stringResource(R.string.fab_audio_sticker)
-    val labelCreatePack = stringResource(R.string.fab_create_pack)
+    val labelRegular = stringResource(R.string.fab_sticker_regular)
+    val labelAnimated = stringResource(R.string.fab_sticker_animated)
+    val fabOpenMenuHome = stringResource(R.string.fab_menu_home_desc)
+    val fabOpenMenuPack = stringResource(R.string.fab_open_menu)
+    val fabCloseMenu = stringResource(R.string.fab_close_menu)
+    val fabStateExpanded = stringResource(R.string.fab_state_expanded)
+    val fabStateCollapsed = stringResource(R.string.fab_state_collapsed)
 
     // Root Box wraps Scaffold so PillsUpFabMenu scrim covers TopAppBar & body completely
     Box(modifier = Modifier.fillMaxSize()) {
@@ -532,7 +549,9 @@ fun MainAppNav(repository: StickerRepository) {
                             selectedPack = updatedPack
                             refresh()
                             scope.launch {
-                                snackbarHostState.showSnackbar("Stiker berhasil disimpan!")
+                                snackbarHostState.showSnackbar(
+                                    context.getString(R.string.sticker_saved)
+                                )
                             }
                         },
                         onCancel = { activeEditor = null }
@@ -548,15 +567,14 @@ fun MainAppNav(repository: StickerRepository) {
                             selectedPack = updatedPack
                             refresh()
                             scope.launch {
-                                snackbarHostState.showSnackbar("Stiker berhasil disimpan!")
+                                snackbarHostState.showSnackbar(
+                                    context.getString(R.string.sticker_saved)
+                                )
                             }
                         },
                         onCancel = { activeEditor = null },
                         onPickAnotherVideo = {
-                            openVideoPicker(
-                                editor.packId,
-                                pendingPickKind ?: StickerPickKind.ANIMATED_VIDEO
-                            )
+                            openVideoPicker(editor.packId)
                         }
                     )
                 }
@@ -584,18 +602,95 @@ fun MainAppNav(repository: StickerRepository) {
                                         )
                                     )
                                     Text(
-                                        text = "${packs.size} pack lokal",
+                                        text = stringResource(
+                                            R.string.home_pack_count_format,
+                                            packs.size
+                                        ),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                             },
                             actions = {
+                                IconButton(
+                                    onClick = {
+                                        createPackPendingKind = null
+                                        showCreatePackDialog = true
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CreateNewFolder,
+                                        contentDescription = stringResource(R.string.home_new_pack)
+                                    )
+                                }
                                 IconButton(onClick = { showAddFontDialog = true }) {
                                     Icon(
                                         imageVector = Icons.Rounded.FontDownload,
-                                        contentDescription = "Kelola font kustom"
+                                        contentDescription = stringResource(
+                                            R.string.custom_fonts_manage_desc
+                                        )
                                     )
+                                }
+                                Box {
+                                    IconButton(onClick = { showLanguageMenu = true }) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Language,
+                                            contentDescription = stringResource(R.string.language)
+                                        )
+                                    }
+                                    val activeLocaleTags =
+                                        AppCompatDelegate.getApplicationLocales().toLanguageTags()
+                                    val selectedLangKey = when {
+                                        activeLocaleTags.startsWith("id") ||
+                                            activeLocaleTags.startsWith("in") -> "id"
+                                        activeLocaleTags.startsWith("en") -> "en"
+                                        else -> ""
+                                    }
+                                    DropdownMenu(
+                                        expanded = showLanguageMenu,
+                                        onDismissRequest = { showLanguageMenu = false }
+                                    ) {
+                                        val options = listOf(
+                                            Triple(
+                                                "",
+                                                stringResource(R.string.language_system),
+                                                LocaleListCompat.getEmptyLocaleList()
+                                            ),
+                                            Triple(
+                                                "en",
+                                                stringResource(R.string.language_english),
+                                                LocaleListCompat.forLanguageTags("en")
+                                            ),
+                                            Triple(
+                                                "id",
+                                                stringResource(R.string.language_indonesian),
+                                                LocaleListCompat.forLanguageTags("id")
+                                            )
+                                        )
+                                        options.forEach { (key, label, localeList) ->
+                                            val isSelected = selectedLangKey == key
+                                            DropdownMenuItem(
+                                                text = { Text(label) },
+                                                trailingIcon = if (isSelected) {
+                                                    {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.Check,
+                                                            contentDescription = null,
+                                                            tint = MaterialTheme.colorScheme.primary
+                                                        )
+                                                    }
+                                                } else {
+                                                    null
+                                                },
+                                                onClick = {
+                                                    showLanguageMenu = false
+                                                    AppCompatDelegate.setApplicationLocales(
+                                                        localeList
+                                                    )
+                                                }
+                                            )
+                                        }
+                                    }
                                 }
                             },
                             colors = TopAppBarDefaults.topAppBarColors(
@@ -615,7 +710,7 @@ fun MainAppNav(repository: StickerRepository) {
                                 ) {
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                        contentDescription = "Kembali"
+                                        contentDescription = stringResource(R.string.back)
                                     )
                                 }
                             },
@@ -630,7 +725,10 @@ fun MainAppNav(repository: StickerRepository) {
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = "Oleh ${currentPack.publisher}",
+                                        text = stringResource(
+                                            R.string.by_publisher_format,
+                                            currentPack.publisher
+                                        ),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
@@ -660,7 +758,7 @@ fun MainAppNav(repository: StickerRepository) {
                                     }
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(
-                                        text = stringResource(R.string.export_to_whatsapp),
+                                        text = stringResource(R.string.export_to_wa),
                                         style = MaterialTheme.typography.labelLarge
                                     )
                                 }
@@ -668,7 +766,9 @@ fun MainAppNav(repository: StickerRepository) {
                                     IconButton(onClick = { showPackMenu = true }) {
                                         Icon(
                                             imageVector = Icons.Rounded.MoreVert,
-                                            contentDescription = "Opsi pack"
+                                            contentDescription = stringResource(
+                                                R.string.pack_options_desc
+                                            )
                                         )
                                     }
                                     DropdownMenu(
@@ -676,7 +776,7 @@ fun MainAppNav(repository: StickerRepository) {
                                         onDismissRequest = { showPackMenu = false }
                                     ) {
                                         DropdownMenuItem(
-                                            text = { Text("Ubah Nama Pack") },
+                                            text = { Text(stringResource(R.string.rename_pack)) },
                                             leadingIcon = {
                                                 Icon(Icons.Rounded.Edit, contentDescription = null)
                                             },
@@ -686,7 +786,13 @@ fun MainAppNav(repository: StickerRepository) {
                                             }
                                         )
                                         DropdownMenuItem(
-                                            text = { Text("Kelola Font Kustom") },
+                                            text = {
+                                                Text(
+                                                    stringResource(
+                                                        R.string.custom_fonts_manage_desc
+                                                    )
+                                                )
+                                            },
                                             leadingIcon = {
                                                 Icon(Icons.Rounded.FontDownload, contentDescription = null)
                                             },
@@ -698,7 +804,7 @@ fun MainAppNav(repository: StickerRepository) {
                                         DropdownMenuItem(
                                             text = {
                                                 Text(
-                                                    "Hapus Pack",
+                                                    stringResource(R.string.delete),
                                                     color = MaterialTheme.colorScheme.error
                                                 )
                                             },
@@ -777,79 +883,59 @@ fun MainAppNav(repository: StickerRepository) {
             val fabOptions = if (currentPack == null) {
                 listOf(
                     PillsUpOption(
-                        id = "create_pack",
-                        label = labelCreatePack,
-                        icon = Icons.Rounded.CreateNewFolder,
-                        onClick = {
-                            createPackPendingKind = null
-                            showCreatePackDialog = true
-                        }
-                    ),
-                    PillsUpOption(
-                        id = "static_image",
-                        label = labelStatic,
+                        id = "regular_sticker",
+                        label = labelRegular,
                         icon = Icons.Rounded.Image,
                         onClick = { handleHomePickRequest(StickerPickKind.STATIC_IMAGE) }
                     ),
                     PillsUpOption(
-                        id = "animated_video",
-                        label = labelVideo,
+                        id = "animated_sticker",
+                        label = labelAnimated,
                         icon = Icons.Rounded.Videocam,
                         onClick = { handleHomePickRequest(StickerPickKind.ANIMATED_VIDEO) }
-                    ),
-                    PillsUpOption(
-                        id = "audio_sticker",
-                        label = labelAudio,
-                        icon = Icons.Rounded.GraphicEq,
-                        onClick = { handleHomePickRequest(StickerPickKind.AUDIO_STICKER) }
                     )
                 )
             } else {
                 listOf(
                     PillsUpOption(
-                        id = "static_image",
-                        label = labelStatic,
+                        id = "regular_sticker",
+                        label = labelRegular,
                         icon = Icons.Rounded.Image,
                         onClick = { requestPickForPack(currentPack, StickerPickKind.STATIC_IMAGE) }
                     ),
                     PillsUpOption(
-                        id = "animated_video",
-                        label = labelVideo,
+                        id = "animated_sticker",
+                        label = labelAnimated,
                         icon = Icons.Rounded.Videocam,
                         onClick = { requestPickForPack(currentPack, StickerPickKind.ANIMATED_VIDEO) }
-                    ),
-                    PillsUpOption(
-                        id = "audio_sticker",
-                        label = labelAudio,
-                        icon = Icons.Rounded.GraphicEq,
-                        onClick = { requestPickForPack(currentPack, StickerPickKind.AUDIO_STICKER) }
                     )
                 )
             }
 
+            val openDesc = if (currentPack == null) fabOpenMenuHome else fabOpenMenuPack
             PillsUpFabMenu(
                 expanded = isFabMenuExpanded,
                 onExpandedChange = { isFabMenuExpanded = it },
                 options = fabOptions,
-                fabContentDescription = if (currentPack == null) {
-                    "Menu buat pack atau stiker"
-                } else {
-                    "Menu tambah stiker"
-                }
+                fabContentDescription = openDesc,
+                openMenuDescription = openDesc,
+                closeMenuDescription = fabCloseMenu,
+                expandedStateDescription = fabStateExpanded,
+                collapsedStateDescription = fabStateCollapsed
             )
         }
 
         if (isInspectingVideo) {
             AlertDialog(
                 onDismissRequest = {},
-                title = { Text("Memeriksa Video") },
+                title = { Text(stringResource(R.string.video_checking_title)) },
                 text = {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
                         CircularProgressIndicator(modifier = Modifier.size(28.dp))
-                        Text("Membaca durasi video...")
+                        Text(stringResource(R.string.video_checking_message))
                     }
                 },
                 confirmButton = {},
@@ -868,7 +954,7 @@ fun MainAppNav(repository: StickerRepository) {
             onDismissRequest = { viewingSticker = null },
             title = {
                 Text(
-                    text = "Detail Stiker",
+                    text = stringResource(R.string.sticker_detail_title),
                     style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold)
                 )
             },
@@ -879,6 +965,7 @@ fun MainAppNav(repository: StickerRepository) {
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     val previewShape = RoundedCornerShape(12.dp)
+                    val previewInnerShape = RoundedCornerShape(8.dp)
                     Box(
                         modifier = Modifier
                             .size(220.dp)
@@ -894,10 +981,14 @@ fun MainAppNav(repository: StickerRepository) {
                     ) {
                         AnimatedStickerPreview(
                             filePath = detailSticker.filePath,
-                            contentDescription = "Pratinjau stiker ${detailSticker.emojis.joinToString(" ")}",
+                            contentDescription = stringResource(
+                                R.string.sticker_preview_desc,
+                                detailSticker.emojis.joinToString(" ")
+                            ),
                             cacheBustToken = detailPack.imageDataVersion,
-                            modifier = Modifier.fillMaxSize(),
-                            errorLabel = "File hilang"
+                            errorLabel = stringResource(R.string.sticker_load_failed),
+                            clipShape = previewInnerShape,
+                            modifier = Modifier.fillMaxSize()
                         )
                     }
 
@@ -906,7 +997,11 @@ fun MainAppNav(repository: StickerRepository) {
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         PackMetaBadge(
-                            text = if (detailSticker.isAnimated) "Animasi" else "Statis",
+                            text = if (detailSticker.isAnimated) {
+                                stringResource(R.string.pack_type_animated)
+                            } else {
+                                stringResource(R.string.pack_type_static)
+                            },
                             containerColor = if (detailSticker.isAnimated) {
                                 MaterialTheme.colorScheme.tertiaryContainer
                             } else {
@@ -942,10 +1037,19 @@ fun MainAppNav(repository: StickerRepository) {
                             if (f.exists()) f.length() / 1024L else null
                         }
                     }
+                    val currentSizeKb = sizeKb
                     Text(
-                        text = buildString {
-                            append("Pack: ${detailPack.name}")
-                            if (sizeKb != null) append(" • ${sizeKb} KB")
+                        text = if (currentSizeKb != null) {
+                            stringResource(
+                                R.string.sticker_detail_meta_pack_size_format,
+                                detailPack.name,
+                                currentSizeKb
+                            )
+                        } else {
+                            stringResource(
+                                R.string.sticker_detail_meta_pack_format,
+                                detailPack.name
+                            )
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -968,16 +1072,26 @@ fun MainAppNav(repository: StickerRepository) {
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            val durLabel = if (detailSticker.audioDurationMs > 0L) {
+                            val durText = if (detailSticker.audioDurationMs > 0L) {
                                 String.format(
                                     Locale.US,
-                                    " (%.1fs)",
+                                    "%.1fs",
                                     detailSticker.audioDurationMs / 1000f
                                 )
                             } else {
-                                ""
+                                null
                             }
-                            Text(if (isThisPlaying) "Hentikan Audio$durLabel" else "Putar Audio$durLabel")
+                            val audioBtnText = when {
+                                isThisPlaying && durText != null ->
+                                    stringResource(R.string.sticker_audio_stop_button_dur, durText)
+                                isThisPlaying ->
+                                    stringResource(R.string.sticker_audio_stop_button)
+                                durText != null ->
+                                    stringResource(R.string.sticker_audio_play_button_dur, durText)
+                                else ->
+                                    stringResource(R.string.sticker_audio_play_button)
+                            }
+                            Text(audioBtnText)
                         }
                     }
                 }
@@ -987,7 +1101,7 @@ fun MainAppNav(repository: StickerRepository) {
                     onClick = { viewingSticker = null },
                     shape = RoundedCornerShape(12.dp)
                 ) {
-                    Text("Tutup")
+                    Text(stringResource(R.string.close))
                 }
             },
             dismissButton = {
@@ -998,7 +1112,10 @@ fun MainAppNav(repository: StickerRepository) {
                     },
                     shape = RoundedCornerShape(12.dp)
                 ) {
-                    Text("Hapus", color = MaterialTheme.colorScheme.error)
+                    Text(
+                        stringResource(R.string.delete),
+                        color = MaterialTheme.colorScheme.error
+                    )
                 }
             },
             shape = MaterialTheme.shapes.extraLarge,
@@ -1010,9 +1127,9 @@ fun MainAppNav(repository: StickerRepository) {
     val pendingDeleteSticker = stickerToDelete
     if (pendingDeleteSticker != null) {
         ExpressiveConfirmDialog(
-            title = "Hapus Stiker?",
-            message = "Stiker ini (dan audio pendampingnya jika ada) akan dihapus permanen dari pack.",
-            confirmText = "Hapus",
+            title = stringResource(R.string.delete_sticker_title),
+            message = stringResource(R.string.delete_sticker_message),
+            confirmText = stringResource(R.string.delete),
             isDestructive = true,
             onConfirm = {
                 val (packId, stickerId) = pendingDeleteSticker
@@ -1028,13 +1145,16 @@ fun MainAppNav(repository: StickerRepository) {
                         .onSuccess { updatedPack ->
                             selectedPack = updatedPack
                             refresh()
-                            snackbarHostState.showSnackbar("Stiker dihapus.")
+                            snackbarHostState.showSnackbar(
+                                context.getString(R.string.delete_sticker_success)
+                            )
                         }
                         .onFailure { err ->
                             Log.e(TAG, "Failed to delete sticker '$stickerId'", err)
                             noticeDialog = NoticeDialogState(
-                                title = "Gagal Menghapus Stiker",
-                                message = err.message ?: "Terjadi kesalahan saat menghapus stiker."
+                                title = context.getString(R.string.delete_sticker_failed_title),
+                                message = err.message
+                                    ?: context.getString(R.string.delete_sticker_failed_message)
                             )
                         }
                 }
@@ -1066,13 +1186,16 @@ fun MainAppNav(repository: StickerRepository) {
                             }
                             packToRename = null
                             refresh()
-                            snackbarHostState.showSnackbar("Nama pack diperbarui.")
+                            snackbarHostState.showSnackbar(
+                                context.getString(R.string.rename_pack_success)
+                            )
                         }
                         .onFailure { err ->
                             Log.e(TAG, "Failed to rename pack '${pendingRenamePack.identifier}'", err)
                             noticeDialog = NoticeDialogState(
-                                title = "Gagal Mengubah Nama",
-                                message = err.message ?: "Periksa kembali nama pack."
+                                title = context.getString(R.string.rename_pack_failed_title),
+                                message = err.message
+                                    ?: context.getString(R.string.rename_pack_failed_message)
                             )
                         }
                 }
@@ -1084,9 +1207,9 @@ fun MainAppNav(repository: StickerRepository) {
     val pendingDeletePack = packToDelete
     if (pendingDeletePack != null) {
         ExpressiveConfirmDialog(
-            title = "Hapus Pack '${pendingDeletePack.name}'?",
-            message = "Seluruh ${pendingDeletePack.stickers.size} stiker di dalam pack ini akan dihapus permanen.",
-            confirmText = "Hapus Pack",
+            title = stringResource(R.string.delete_pack_title, pendingDeletePack.name),
+            message = stringResource(R.string.delete_pack_message, pendingDeletePack.stickers.size),
+            confirmText = stringResource(R.string.delete),
             isDestructive = true,
             onConfirm = {
                 audioPlayer.stop()
@@ -1101,13 +1224,19 @@ fun MainAppNav(repository: StickerRepository) {
                                 selectedPack = null
                             }
                             refresh()
-                            snackbarHostState.showSnackbar("Pack '${pendingDeletePack.name}' dihapus.")
+                            snackbarHostState.showSnackbar(
+                                context.getString(
+                                    R.string.delete_pack_success,
+                                    pendingDeletePack.name
+                                )
+                            )
                         }
                         .onFailure { err ->
                             Log.e(TAG, "Failed to delete pack '${pendingDeletePack.identifier}'", err)
                             noticeDialog = NoticeDialogState(
-                                title = "Gagal Menghapus Pack",
-                                message = err.message ?: "Terjadi kesalahan saat menghapus pack."
+                                title = context.getString(R.string.delete_pack_failed_title),
+                                message = err.message
+                                    ?: context.getString(R.string.delete_pack_failed_message)
                             )
                         }
                 }
@@ -1142,8 +1271,9 @@ fun MainAppNav(repository: StickerRepository) {
                         .onFailure { err ->
                             Log.e(TAG, "Failed to create pack", err)
                             noticeDialog = NoticeDialogState(
-                                title = "Gagal Membuat Pack",
-                                message = err.message ?: "Periksa nama pack dan author."
+                                title = context.getString(R.string.create_pack_failed_title),
+                                message = err.message
+                                    ?: context.getString(R.string.create_pack_failed_message)
                             )
                         }
                 }
@@ -1159,7 +1289,7 @@ fun MainAppNav(repository: StickerRepository) {
         }
         AlertDialog(
             onDismissRequest = { packChooserKind = null },
-            title = { Text("Pilih Pack Tujuan") },
+            title = { Text(stringResource(R.string.choose_pack_title)) },
             text = {
                 Column(
                     modifier = Modifier
@@ -1192,7 +1322,11 @@ fun MainAppNav(repository: StickerRepository) {
                                         )
                                     )
                                     Text(
-                                        text = "${pack.stickers.size}/30 stiker • ${typeMeta.label}",
+                                        text = stringResource(
+                                            R.string.pack_count_with_type_format,
+                                            pack.stickers.size,
+                                            stringResource(typeMeta.labelResId)
+                                        ),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -1215,7 +1349,7 @@ fun MainAppNav(repository: StickerRepository) {
                     },
                     shape = RoundedCornerShape(12.dp)
                 ) {
-                    Text("Buat Pack Baru")
+                    Text(stringResource(R.string.home_create_pack))
                 }
             },
             dismissButton = {
@@ -1223,7 +1357,7 @@ fun MainAppNav(repository: StickerRepository) {
                     onClick = { packChooserKind = null },
                     shape = RoundedCornerShape(12.dp)
                 ) {
-                    Text("Batal")
+                    Text(stringResource(R.string.cancel))
                 }
             },
             shape = MaterialTheme.shapes.extraLarge,
@@ -1240,7 +1374,7 @@ fun MainAppNav(repository: StickerRepository) {
                 exportTargetsToChoose = null
                 packPendingExport = null
             },
-            title = { Text("Pilih Aplikasi WhatsApp") },
+            title = { Text(stringResource(R.string.export_choose_wa_title)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     targets.forEach { target ->
@@ -1285,7 +1419,7 @@ fun MainAppNav(repository: StickerRepository) {
                     },
                     shape = RoundedCornerShape(12.dp)
                 ) {
-                    Text("Batal")
+                    Text(stringResource(R.string.cancel))
                 }
             },
             shape = MaterialTheme.shapes.extraLarge,
@@ -1308,7 +1442,7 @@ fun MainAppNav(repository: StickerRepository) {
             title = activeNotice.title,
             message = activeNotice.message,
             reasons = activeNotice.reasons,
-            confirmText = activeNotice.confirmText,
+            confirmText = activeNotice.confirmText ?: stringResource(R.string.ok),
             dismissText = activeNotice.dismissText,
             onConfirm = activeNotice.onConfirm,
             onDismiss = { noticeDialog = null },
@@ -1332,7 +1466,7 @@ private fun PackTypeBadge(typeMeta: PackTypeMeta) {
         else -> MaterialTheme.colorScheme.onSecondaryContainer
     }
     PackMetaBadge(
-        text = typeMeta.label,
+        text = stringResource(typeMeta.labelResId),
         containerColor = containerColor,
         contentColor = contentColor
     )
@@ -1371,7 +1505,10 @@ fun HomeScreen(
                         modifier = Modifier.weight(1f)
                     )
                     IconButton(onClick = onRetryLoad) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = "Muat ulang")
+                        Icon(
+                            Icons.Rounded.Refresh,
+                            contentDescription = stringResource(R.string.reload)
+                        )
                     }
                 }
             }
@@ -1412,14 +1549,14 @@ fun HomeScreen(
                         )
                     }
                     Text(
-                        text = stringResource(R.string.empty_packs_title),
+                        text = stringResource(R.string.home_empty_title),
                         style = MaterialTheme.typography.headlineSmall.copy(
                             fontWeight = FontWeight.Bold
                         ),
                         textAlign = TextAlign.Center
                     )
                     Text(
-                        text = stringResource(R.string.empty_packs_subtitle),
+                        text = stringResource(R.string.home_empty_subtitle),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
@@ -1432,7 +1569,7 @@ fun HomeScreen(
                     ) {
                         Icon(Icons.Rounded.Add, contentDescription = null)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text(stringResource(R.string.fab_create_pack))
+                        Text(stringResource(R.string.home_create_pack))
                     }
                 }
             }
@@ -1493,6 +1630,7 @@ private fun PackCard(
     val typeMeta = remember(pack.stickers) { packTypeMeta(pack) }
     val readyForWa = pack.stickers.size in StickerRepository.MIN_STICKERS_PER_PACK..StickerRepository.MAX_STICKERS_PER_PACK
     val thumbShape = RoundedCornerShape(8.dp)
+    val thumbInnerShape = RoundedCornerShape(7.dp)
 
     ElevatedCard(
         onClick = onClick,
@@ -1506,21 +1644,33 @@ private fun PackCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            AnimatedStickerPreview(
-                filePath = thumbPath,
-                contentDescription = "Ikon pack ${pack.name}",
-                cacheBustToken = pack.imageDataVersion,
-                backgroundColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                placeholderIcon = if (typeMeta.isAnimated) Icons.Rounded.AutoAwesomeMotion else Icons.Rounded.Collections,
+            Box(
                 modifier = Modifier
                     .size(68.dp)
                     .clip(thumbShape)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHighest)
                     .border(
                         width = 1.dp,
                         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
                         shape = thumbShape
                     )
-            )
+                    .padding(1.dp)
+            ) {
+                AnimatedStickerPreview(
+                    filePath = thumbPath,
+                    contentDescription = stringResource(R.string.pack_icon_desc, pack.name),
+                    cacheBustToken = pack.imageDataVersion,
+                    backgroundColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    placeholderIcon = if (typeMeta.isAnimated) Icons.Rounded.AutoAwesomeMotion else Icons.Rounded.Collections,
+                    errorLabel = if (typeMeta.isEmpty || thumbPath.isBlank()) {
+                        null
+                    } else {
+                        stringResource(R.string.sticker_load_failed)
+                    },
+                    clipShape = thumbInnerShape,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
 
             Column(
                 modifier = Modifier.weight(1f),
@@ -1541,7 +1691,7 @@ private fun PackCard(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "Oleh ${pack.publisher}",
+                            text = stringResource(R.string.by_publisher_format, pack.publisher),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -1555,7 +1705,7 @@ private fun PackCard(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Edit,
-                            contentDescription = "Ubah nama pack",
+                            contentDescription = stringResource(R.string.rename_pack),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(19.dp)
                         )
@@ -1567,7 +1717,7 @@ private fun PackCard(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Delete,
-                            contentDescription = "Hapus pack ${pack.name}",
+                            contentDescription = stringResource(R.string.delete),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(19.dp)
                         )
@@ -1579,7 +1729,7 @@ private fun PackCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     PackMetaBadge(
-                        text = "${pack.stickers.size}/30",
+                        text = stringResource(R.string.pack_count_format, pack.stickers.size),
                         containerColor = if (readyForWa) {
                             MaterialTheme.colorScheme.primaryContainer
                         } else {
@@ -1594,7 +1744,7 @@ private fun PackCard(
                     PackTypeBadge(typeMeta = typeMeta)
                     if (hasAnyAudio) {
                         PackMetaBadge(
-                            text = "Audio",
+                            text = stringResource(R.string.pack_audio_badge),
                             containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                             contentColor = MaterialTheme.colorScheme.onSurface,
                             icon = Icons.AutoMirrored.Rounded.VolumeUp
@@ -1638,7 +1788,9 @@ fun PackDetailScreen(
     }
     val remainingForWa = (StickerRepository.MIN_STICKERS_PER_PACK - pack.stickers.size).coerceAtLeast(0)
     val thumbShape = RoundedCornerShape(8.dp)
+    val thumbInnerShape = RoundedCornerShape(7.dp)
     val cellShape = RoundedCornerShape(8.dp)
+    val cellInnerShape = RoundedCornerShape(7.dp)
 
     Column(
         modifier = Modifier
@@ -1658,21 +1810,33 @@ fun PackDetailScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                AnimatedStickerPreview(
-                    filePath = thumbPath,
-                    contentDescription = "Ikon tray ${pack.name}",
-                    cacheBustToken = pack.imageDataVersion,
-                    backgroundColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    placeholderIcon = if (typeMeta.isAnimated) Icons.Rounded.AutoAwesomeMotion else Icons.Rounded.Collections,
+                Box(
                     modifier = Modifier
                         .size(56.dp)
                         .clip(thumbShape)
+                        .background(MaterialTheme.colorScheme.surfaceContainerHighest)
                         .border(
                             width = 1.dp,
                             color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
                             shape = thumbShape
                         )
-                )
+                        .padding(1.dp)
+                ) {
+                    AnimatedStickerPreview(
+                        filePath = thumbPath,
+                        contentDescription = stringResource(R.string.pack_tray_icon_desc, pack.name),
+                        cacheBustToken = pack.imageDataVersion,
+                        backgroundColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        placeholderIcon = if (typeMeta.isAnimated) Icons.Rounded.AutoAwesomeMotion else Icons.Rounded.Collections,
+                        errorLabel = if (typeMeta.isEmpty || thumbPath.isBlank()) {
+                            null
+                        } else {
+                            stringResource(R.string.sticker_load_failed)
+                        },
+                        clipShape = thumbInnerShape,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
                 Column(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(5.dp)
@@ -1682,14 +1846,14 @@ fun PackDetailScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         PackMetaBadge(
-                            text = "${pack.stickers.size}/30",
+                            text = stringResource(R.string.pack_count_format, pack.stickers.size),
                             containerColor = MaterialTheme.colorScheme.primaryContainer,
                             contentColor = MaterialTheme.colorScheme.onPrimaryContainer
                         )
                         PackTypeBadge(typeMeta = typeMeta)
                         if (audioCount > 0) {
                             PackMetaBadge(
-                                text = "$audioCount audio",
+                                text = stringResource(R.string.pack_audio_count_format, audioCount),
                                 containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                                 contentColor = MaterialTheme.colorScheme.onSurface,
                                 icon = Icons.AutoMirrored.Rounded.VolumeUp
@@ -1698,9 +1862,9 @@ fun PackDetailScreen(
                     }
                     Text(
                         text = if (remainingForWa > 0) {
-                            "Tambahkan $remainingForWa stiker lagi agar siap ekspor ke WhatsApp."
+                            stringResource(R.string.pack_need_more_stickers, remainingForWa)
                         } else {
-                            "Pack siap diekspor ke WhatsApp."
+                            stringResource(R.string.pack_ready_to_export)
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1712,7 +1876,7 @@ fun PackDetailScreen(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Edit,
-                        contentDescription = "Ubah nama pack",
+                        contentDescription = stringResource(R.string.rename_pack),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(19.dp)
                     )
@@ -1739,11 +1903,11 @@ fun PackDetailScreen(
                         tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
                     )
                     Text(
-                        text = "Pack ini masih kosong",
+                        text = stringResource(R.string.pack_empty_title),
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
                     )
                     Text(
-                        text = "Tekan tombol + di kanan bawah untuk menambahkan stiker.",
+                        text = stringResource(R.string.pack_empty_subtitle),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
@@ -1784,10 +1948,16 @@ fun PackDetailScreen(
                         Box(modifier = Modifier.fillMaxSize()) {
                             AnimatedStickerPreview(
                                 filePath = sticker.filePath,
-                                contentDescription = "Stiker ${sticker.emojis.joinToString(" ")}",
+                                contentDescription = stringResource(
+                                    R.string.sticker_item_desc,
+                                    sticker.emojis.joinToString(" ")
+                                ),
                                 cacheBustToken = pack.imageDataVersion,
-                                modifier = Modifier.fillMaxSize(),
-                                errorLabel = "Rusak"
+                                errorLabel = stringResource(R.string.sticker_load_failed),
+                                clipShape = cellInnerShape,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(1.dp)
                             )
 
                             // Compact corner delete icon with comfortable touch region
@@ -1813,7 +1983,7 @@ fun PackDetailScreen(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Delete,
-                                        contentDescription = "Hapus stiker",
+                                        contentDescription = stringResource(R.string.delete),
                                         tint = Color.White,
                                         modifier = Modifier.size(14.dp)
                                     )
@@ -1831,7 +2001,7 @@ fun PackDetailScreen(
                                     border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.24f))
                                 ) {
                                     Text(
-                                        text = "ANIM",
+                                        text = stringResource(R.string.sticker_anim_badge),
                                         style = MaterialTheme.typography.labelSmall.copy(
                                             fontSize = 9.sp,
                                             lineHeight = 11.sp,
@@ -1872,9 +2042,9 @@ fun PackDetailScreen(
                                             Icons.AutoMirrored.Rounded.VolumeUp
                                         },
                                         contentDescription = if (isThisPlaying) {
-                                            "Hentikan audio stiker"
+                                            stringResource(R.string.sticker_audio_stop_desc)
                                         } else {
-                                            "Putar audio stiker"
+                                            stringResource(R.string.sticker_audio_play_desc)
                                         },
                                         modifier = Modifier.size(14.dp)
                                     )
@@ -1897,7 +2067,16 @@ fun CreatePackDialog(
     var author by remember { mutableStateOf("") }
     var hasInteracted by remember { mutableStateOf(false) }
     val trimmedName = name.trim()
-    val nameValidationError = StickerRepository.validatePackName(name)
+    val defaultPublisher = stringResource(R.string.pack_publisher_default)
+    val nameValidationError = when (StickerRepository.validatePackNameError(name)) {
+        PackNameError.EMPTY -> stringResource(R.string.pack_name_empty_error)
+        PackNameError.TOO_LONG -> stringResource(
+            R.string.pack_name_too_long_error,
+            StickerRepository.MAX_PACK_NAME_LENGTH
+        )
+        PackNameError.CONTROL_CHARS -> stringResource(R.string.pack_name_control_chars_error)
+        null -> null
+    }
     val visibleError = if (hasInteracted) nameValidationError else null
     val canCreate = nameValidationError == null
 
@@ -1905,7 +2084,7 @@ fun CreatePackDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
-                text = "Buat Pack Stiker",
+                text = stringResource(R.string.create_pack_title),
                 style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold)
             )
         },
@@ -1917,7 +2096,7 @@ fun CreatePackDialog(
                         name = it
                         hasInteracted = true
                     },
-                    label = { Text("Nama Pack") },
+                    label = { Text(stringResource(R.string.pack_name_label)) },
                     singleLine = true,
                     isError = visibleError != null,
                     shape = RoundedCornerShape(12.dp),
@@ -1937,7 +2116,11 @@ fun CreatePackDialog(
                                 modifier = Modifier.weight(1f)
                             )
                             Text(
-                                text = "${trimmedName.length}/${StickerRepository.MAX_PACK_NAME_LENGTH}",
+                                text = stringResource(
+                                    R.string.pack_name_counter,
+                                    trimmedName.length,
+                                    StickerRepository.MAX_PACK_NAME_LENGTH
+                                ),
                                 color = if (trimmedName.length > StickerRepository.MAX_PACK_NAME_LENGTH) {
                                     MaterialTheme.colorScheme.error
                                 } else {
@@ -1951,8 +2134,8 @@ fun CreatePackDialog(
                 OutlinedTextField(
                     value = author,
                     onValueChange = { author = it },
-                    label = { Text("Nama Author") },
-                    placeholder = { Text("StickerMe User") },
+                    label = { Text(stringResource(R.string.pack_publisher_label)) },
+                    placeholder = { Text(defaultPublisher) },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
@@ -1960,14 +2143,14 @@ fun CreatePackDialog(
                         onDone = {
                             hasInteracted = true
                             if (canCreate) {
-                                onCreate(trimmedName, author.trim().ifBlank { "StickerMe User" })
+                                onCreate(trimmedName, author.trim().ifBlank { defaultPublisher })
                             }
                         }
                     ),
                     modifier = Modifier.fillMaxWidth()
                 )
                 Text(
-                    text = "Satu pack bisa berisi stiker statis, animasi, dan audio sekaligus.",
+                    text = stringResource(R.string.create_pack_subtitle),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1978,13 +2161,13 @@ fun CreatePackDialog(
                 onClick = {
                     hasInteracted = true
                     if (canCreate) {
-                        onCreate(trimmedName, author.trim().ifBlank { "StickerMe User" })
+                        onCreate(trimmedName, author.trim().ifBlank { defaultPublisher })
                     }
                 },
                 enabled = canCreate,
                 shape = RoundedCornerShape(12.dp)
             ) {
-                Text("Buat")
+                Text(stringResource(R.string.create_pack_submit))
             }
         },
         dismissButton = {
@@ -1992,7 +2175,7 @@ fun CreatePackDialog(
                 onClick = onDismiss,
                 shape = RoundedCornerShape(12.dp)
             ) {
-                Text("Batal")
+                Text(stringResource(R.string.cancel))
             }
         },
         shape = MaterialTheme.shapes.extraLarge,
@@ -2032,7 +2215,7 @@ fun AddFontDialog(
                 if (displayName.isNullOrBlank()) {
                     return@withContext Triple(
                         null as List<File>?,
-                        "Tidak dapat membaca nama file font. Pastikan file berformat .ttf atau .otf.",
+                        context.getString(R.string.font_name_unreadable),
                         null as String?
                     )
                 }
@@ -2040,7 +2223,7 @@ fun AddFontDialog(
                 if (ext != "ttf" && ext != "otf") {
                     return@withContext Triple(
                         null,
-                        "Format '$displayName' tidak didukung. Pilih file .ttf atau .otf.",
+                        context.getString(R.string.font_format_unsupported, displayName),
                         null
                     )
                 }
@@ -2049,7 +2232,7 @@ fun AddFontDialog(
                     val stream = context.contentResolver.openInputStream(uri)
                         ?: return@withContext Triple(
                             null,
-                            "Tidak dapat membuka file font yang dipilih.",
+                            context.getString(R.string.font_open_failed),
                             null
                         )
                     repository.saveImportedFont(displayName, stream).fold(
@@ -2057,21 +2240,25 @@ fun AddFontDialog(
                             Triple(
                                 repository.getCustomFonts(),
                                 null,
-                                "Font '${savedFile.name}' berhasil diimpor."
+                                context.getString(R.string.text_font_imported, savedFile.name)
                             )
                         },
                         onFailure = { err ->
                             Log.e(TAG, "Font import failed for '$displayName'", err)
                             Triple(
                                 null,
-                                err.message ?: "Gagal menyimpan file font.",
+                                err.message ?: context.getString(R.string.font_save_failed),
                                 null
                             )
                         }
                     )
                 } catch (e: Exception) {
                     Log.e(TAG, "Unexpected font import error for $uri", e)
-                    Triple(null, e.message ?: "Gagal membaca file font.", null)
+                    Triple(
+                        null,
+                        e.message ?: context.getString(R.string.font_read_failed),
+                        null
+                    )
                 }
             }
             isImporting = false
@@ -2086,7 +2273,7 @@ fun AddFontDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
-                text = "Font Kustom",
+                text = stringResource(R.string.custom_fonts_title),
                 style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold)
             )
         },
@@ -2107,7 +2294,7 @@ fun AddFontDialog(
                         Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                     }
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Impor Font (.ttf / .otf)")
+                    Text(stringResource(R.string.custom_fonts_import_button))
                 }
 
                 if (importError != null) {
@@ -2126,12 +2313,12 @@ fun AddFontDialog(
                 }
 
                 Text(
-                    text = "Font Terpasang (${fonts.size}):",
+                    text = stringResource(R.string.custom_fonts_installed_format, fonts.size),
                     style = MaterialTheme.typography.labelLarge
                 )
                 if (fonts.isEmpty()) {
                     Text(
-                        text = "Belum ada font kustom yang diimpor.",
+                        text = stringResource(R.string.custom_fonts_empty),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -2158,7 +2345,7 @@ fun AddFontDialog(
                 onClick = onDismiss,
                 shape = RoundedCornerShape(12.dp)
             ) {
-                Text("Tutup")
+                Text(stringResource(R.string.close))
             }
         },
         shape = MaterialTheme.shapes.extraLarge,

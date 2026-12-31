@@ -6,6 +6,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
+import android.graphics.text.LineBreaker
 import android.os.Build
 import android.text.Layout
 import android.text.StaticLayout
@@ -16,8 +17,8 @@ import com.example.stickerme.ui.editor.CustomFontWeight
 import com.example.stickerme.ui.editor.TextLayerState
 import java.io.File
 import java.io.FileOutputStream
+import kotlin.math.ceil
 import kotlin.math.max
-import kotlin.math.roundToInt
 
 /**
  * Tight bounding box for a rendered [TextLayerState] in the square canvas coordinate space.
@@ -162,7 +163,6 @@ class TextLayoutCache(private val maxEntries: Int = 32) {
     internal data class Key(
         val text: String,
         val canvasSizePx: Float,
-        val maxLayoutWidth: Int,
         val density: Float,
         val scale: Float,
         val baseFontSizeRatio: Float,
@@ -209,7 +209,8 @@ class TextLayoutCache(private val maxEntries: Int = 32) {
  */
 object StickerTextRenderer {
     private const val TAG = "StickerTextRenderer"
-    private const val MAX_LAYOUT_WIDTH_RATIO = 0.92f
+    private const val MAX_LAYOUT_WIDTH_PX = 16_384
+    private const val LAYOUT_WIDTH_SAFETY_PADDING_PX = 4L
     private const val SHADOW_RADIUS_512 = 6f
     private const val SHADOW_DY_512 = 3f
     private val SHADOW_COLOR = Color.argb(165, 0, 0, 0)
@@ -389,13 +390,11 @@ object StickerTextRenderer {
         val fillColorArgb = layer.fillColor.toArgb()
         val outlineColorArgb = layer.outlineColor.toArgb()
         val resolvedTypeface = typefaceCache.get(layer.fontPath, layer.fontWeight, filesDir)
-        val maxLayoutWidth = (canvasSizePx * MAX_LAYOUT_WIDTH_RATIO).roundToInt().coerceAtLeast(1)
 
         val cacheKey = if (layoutCache != null) {
             TextLayoutCache.Key(
                 text = content,
                 canvasSizePx = canvasSizePx,
-                maxLayoutWidth = maxLayoutWidth,
                 density = density,
                 scale = clampedScale,
                 baseFontSizeRatio = layer.baseFontSizeRatio,
@@ -433,10 +432,8 @@ object StickerTextRenderer {
             }
         }
 
-        val fillLayout = buildStaticLayout(content, fillPaint, maxLayoutWidth)
-
-        val strokeLayout = if (strokeWidthPx > 0.01f) {
-            val strokePaint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+        val strokePaint = if (strokeWidthPx > 0.01f) {
+            TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
                 style = Paint.Style.STROKE
                 strokeWidth = strokeWidthPx
                 strokeJoin = Paint.Join.ROUND
@@ -454,10 +451,14 @@ object StickerTextRenderer {
                     )
                 }
             }
-            buildStaticLayout(content, strokePaint, maxLayoutWidth)
         } else {
             null
         }
+
+        // Disable auto-wrap: split only on explicit '\n' newlines using the widest paint measurement.
+        val layoutWidthPx = computeUnwrappedLayoutWidthPx(content, fillPaint, strokePaint, strokeWidthPx)
+        val fillLayout = buildStaticLayout(content, fillPaint, layoutWidthPx)
+        val strokeLayout = strokePaint?.let { buildStaticLayout(content, it, layoutWidthPx) }
 
         var maxLineWidth = 0f
         for (line in 0 until fillLayout.lineCount) {
@@ -477,14 +478,38 @@ object StickerTextRenderer {
         return entry
     }
 
+    private fun computeUnwrappedLayoutWidthPx(
+        text: String,
+        fillPaint: TextPaint,
+        strokePaint: TextPaint?,
+        strokeWidthPx: Float
+    ): Int {
+        val fillDesired = Layout.getDesiredWidth(text, fillPaint)
+        val strokeDesired = strokePaint?.let { Layout.getDesiredWidth(text, it) } ?: 0f
+        val desiredWidth = max(fillDesired, strokeDesired)
+        if (!desiredWidth.isFinite()) return 1
+        val strokePadPx = if (strokeWidthPx.isFinite()) ceil(strokeWidthPx).toLong().coerceAtLeast(0L) else 0L
+        return (ceil(desiredWidth).toLong() + strokePadPx + LAYOUT_WIDTH_SAFETY_PADDING_PX)
+            .coerceIn(1L, MAX_LAYOUT_WIDTH_PX.toLong())
+            .toInt()
+    }
+
     private fun buildStaticLayout(
         text: String,
         paint: TextPaint,
         widthPx: Int
-    ): StaticLayout = StaticLayout.Builder
-        .obtain(text, 0, text.length, paint, widthPx)
-        .setAlignment(Layout.Alignment.ALIGN_CENTER)
-        .setLineSpacing(0f, 1.0f)
-        .setIncludePad(false)
-        .build()
+    ): StaticLayout {
+        val builder = StaticLayout.Builder
+            .obtain(text, 0, text.length, paint, widthPx)
+            .setAlignment(Layout.Alignment.ALIGN_CENTER)
+            .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
+            .setLineSpacing(0f, 1.0f)
+            .setIncludePad(false)
+        // API 24-28 already default to BREAK_STRATEGY_SIMPLE in StaticLayout.Builder.obtain();
+        // API 29+ requires LineBreaker constants to satisfy @IntDef and NewApi lint checks.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            builder.setBreakStrategy(LineBreaker.BREAK_STRATEGY_SIMPLE)
+        }
+        return builder.build()
+    }
 }

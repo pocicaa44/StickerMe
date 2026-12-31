@@ -1,6 +1,7 @@
 package com.example.stickerme.engine
 
 import android.content.Context
+import android.media.AudioFormat
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaExtractor
@@ -10,7 +11,10 @@ import android.media.MediaMuxer
 import android.net.Uri
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
+import android.provider.OpenableColumns
 import android.util.Log
+import androidx.compose.runtime.Immutable
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -18,7 +22,9 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import com.example.stickerme.utils.DurationValidator
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -28,13 +34,26 @@ import java.io.File
 import java.io.RandomAccessFile
 import java.math.BigInteger
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.coroutines.coroutineContext
+import kotlin.math.abs
 import kotlin.math.min
+import kotlin.math.sqrt
 
 data class AudioTrimResult(
     val file: File,
     val durationMs: Long,
     val byteSize: Long,
     val hasEditList: Boolean
+)
+
+@Immutable
+data class AudioSourceMetadata(
+    val durationMs: Long,
+    val sampleRateHz: Int,
+    val channelCount: Int,
+    val mimeType: String,
+    val displayName: String?
 )
 
 /**
@@ -60,6 +79,17 @@ object StickerAudioProcessor {
     private const val CODEC_TIMEOUT_US = 10_000L
     private const val MAX_TRANSCODE_IDLE_LOOPS = 800
     private const val MAX_BOX_DEPTH = 12
+    private const val WAVEFORM_FALLBACK_LEVEL = 0.35f
+    private const val WAVEFORM_MIN_NORMALIZED = 0.1f
+    private const val WAVEFORM_TIME_BUDGET_MS = 450L
+    private const val WAVEFORM_SHORT_STEP_MS = 150L
+    private const val WAVEFORM_DECODE_TIMEOUT_US = 4_000L
+    private const val WAVEFORM_MAX_PACKETS_SEQUENTIAL = 240
+    private const val WAVEFORM_MAX_PACKETS_PER_BUCKET = 4
+    private const val WAVEFORM_MAX_DEQUEUE_PER_BUCKET = 8
+    private const val WAVEFORM_MAX_EOS_IDLE_LOOPS = 6
+    private const val WAVEFORM_MAX_BUCKETS = 256
+    private const val WAVEFORM_SILENCE_EPSILON = 1e-5f
     private val AAC_SAMPLE_RATE_TABLE = intArrayOf(
         96_000, 88_200, 64_000, 48_000, 44_100, 32_000,
         24_000, 22_050, 16_000, 12_000, 11_025, 8_000, 7_350
@@ -205,6 +235,502 @@ object StickerAudioProcessor {
             pfd.close()
         } catch (e: Exception) {
             Log.w(TAG, "ParcelFileDescriptor close warning: ${e.message}")
+        }
+    }
+
+    /**
+     * Zero-copy inspection of an audio/video URI's first audio track metadata and display name.
+     * Always releases native extractors, retrievers, descriptors, and cursors in `finally`.
+     */
+    fun inspectAudioMetadata(context: Context, uri: Uri): Result<AudioSourceMetadata> {
+        val extractor = MediaExtractor()
+        var pfd: ParcelFileDescriptor? = null
+        return try {
+            pfd = configureExtractor(extractor, MediaInputSource.UriSource(context, uri))
+            var audioFormat: MediaFormat? = null
+            var audioMime: String? = null
+            for (i in 0 until extractor.trackCount) {
+                val format = extractor.getTrackFormat(i)
+                val mime = format.getString(MediaFormat.KEY_MIME) ?: continue
+                if (mime.startsWith("audio/", ignoreCase = true)) {
+                    audioFormat = format
+                    audioMime = mime
+                    break
+                }
+            }
+            if (audioFormat == null || audioMime == null) {
+                return Result.failure(IllegalStateException("No supported audio track found."))
+            }
+
+            val sampleRateHz = if (audioFormat.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
+                audioFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE).takeIf { it > 0 }
+                    ?: resolveSampleRateHz(audioFormat)
+            } else {
+                resolveSampleRateHz(audioFormat)
+            }
+            val channelCount = if (audioFormat.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
+                audioFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
+            } else {
+                1
+            }
+            val extractorDurationMs = if (audioFormat.containsKey(MediaFormat.KEY_DURATION)) {
+                (audioFormat.getLong(MediaFormat.KEY_DURATION) / 1_000L).coerceAtLeast(0L)
+            } else {
+                0L
+            }
+            val durationMs = if (extractorDurationMs > 0L) {
+                extractorDurationMs
+            } else {
+                measureAudioDurationMs(context, uri).coerceAtLeast(0L)
+            }
+            val displayName = queryDisplayName(context, uri)
+            Result.success(
+                AudioSourceMetadata(
+                    durationMs = durationMs,
+                    sampleRateHz = sampleRateHz,
+                    channelCount = channelCount,
+                    mimeType = audioMime,
+                    displayName = displayName
+                )
+            )
+        } catch (e: Exception) {
+            Log.e(TAG, "inspectAudioMetadata failed for $uri: ${e.message}", e)
+            Result.failure(e)
+        } finally {
+            safeRelease(extractor)
+            safeClose(pfd)
+        }
+    }
+
+    private fun queryDisplayName(context: Context, uri: Uri): String? {
+        return try {
+            context.contentResolver
+                .query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val colIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        if (colIdx >= 0 && !cursor.isNull(colIdx)) {
+                            cursor.getString(colIdx)?.trim()?.takeIf { it.isNotEmpty() }
+                        } else {
+                            null
+                        }
+                    } else {
+                        null
+                    }
+                }
+        } catch (e: Exception) {
+            Log.w(TAG, "DISPLAY_NAME lookup warning for $uri: ${e.message}")
+            null
+        }
+    }
+
+    /**
+     * Extracts normalized waveform bars (`0.1f..1.0f`) across `[windowStartMs, windowEndMs]`
+     * on `Dispatchers.IO` using bounded sparse seeks so 30-minute audio completes quickly.
+     * Falls back to a flat `0.35f` array if codec decoding fails, is unsupported, or yields no PCM.
+     */
+    suspend fun extractWaveformAmplitudes(
+        context: Context,
+        uri: Uri,
+        windowStartMs: Long,
+        windowEndMs: Long,
+        bucketCount: Int = 48
+    ): FloatArray = withContext(Dispatchers.IO) {
+        val safeBuckets = bucketCount.coerceIn(1, WAVEFORM_MAX_BUCKETS)
+        val safeStartMs = windowStartMs.coerceAtLeast(0L)
+        val safeEndMs = windowEndMs.coerceAtLeast(safeStartMs)
+        if (safeEndMs <= safeStartMs) {
+            return@withContext flatWaveform(safeBuckets)
+        }
+
+        val extractor = MediaExtractor()
+        var pfd: ParcelFileDescriptor? = null
+        var decoder: MediaCodec? = null
+        try {
+            pfd = configureExtractor(extractor, MediaInputSource.UriSource(context, uri))
+            val trackInfo = findAudioTrack(extractor) ?: return@withContext flatWaveform(safeBuckets)
+            extractor.selectTrack(trackInfo.index)
+            val format = trackInfo.format
+            val totalDurationUs = if (format.containsKey(MediaFormat.KEY_DURATION)) {
+                format.getLong(MediaFormat.KEY_DURATION).coerceAtLeast(0L)
+            } else {
+                0L
+            }
+            val startUs = safeStartMs * 1_000L
+            val requestedEndUs = safeEndMs * 1_000L
+            val endUs = if (totalDurationUs > startUs) {
+                min(requestedEndUs, totalDurationUs)
+            } else {
+                requestedEndUs
+            }
+            val windowUs = (endUs - startUs).coerceAtLeast(1_000L)
+            val deadlineMs = SystemClock.elapsedRealtime() + WAVEFORM_TIME_BUDGET_MS
+            val rawPeaks = FloatArray(safeBuckets)
+            val sampled = BooleanArray(safeBuckets)
+
+            val pcmEncoding = if (format.containsKey(MediaFormat.KEY_PCM_ENCODING)) {
+                format.getInteger(MediaFormat.KEY_PCM_ENCODING)
+            } else {
+                AudioFormat.ENCODING_PCM_16BIT
+            }
+
+            if (trackInfo.mime.equals(MediaFormat.MIMETYPE_AUDIO_RAW, ignoreCase = true)) {
+                sampleRawWaveform(
+                    extractor = extractor,
+                    startUs = startUs,
+                    endUs = endUs,
+                    windowUs = windowUs,
+                    pcmEncoding = pcmEncoding,
+                    deadlineMs = deadlineMs,
+                    rawPeaks = rawPeaks,
+                    sampled = sampled
+                )
+            } else {
+                decoder = MediaCodec.createDecoderByType(trackInfo.mime).apply {
+                    configure(format, null, null, 0)
+                    start()
+                }
+                val bucketStepMs = (windowUs / 1_000L) / safeBuckets.toLong()
+                if (bucketStepMs < WAVEFORM_SHORT_STEP_MS) {
+                    sampleCompressedSequential(
+                        extractor = extractor,
+                        decoder = decoder,
+                        startUs = startUs,
+                        endUs = endUs,
+                        windowUs = windowUs,
+                        initialPcmEncoding = pcmEncoding,
+                        deadlineMs = deadlineMs,
+                        rawPeaks = rawPeaks,
+                        sampled = sampled
+                    )
+                } else {
+                    sampleCompressedSparse(
+                        extractor = extractor,
+                        decoder = decoder,
+                        startUs = startUs,
+                        windowUs = windowUs,
+                        initialPcmEncoding = pcmEncoding,
+                        deadlineMs = deadlineMs,
+                        rawPeaks = rawPeaks,
+                        sampled = sampled
+                    )
+                }
+            }
+
+            if (sampled.none { it }) {
+                return@withContext flatWaveform(safeBuckets)
+            }
+            val filled = fillMissingWaveformSamples(rawPeaks, sampled)
+            normalizeWaveformBuckets(filled)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            Log.w(TAG, "extractWaveformAmplitudes fallback for $uri: ${e.message}")
+            flatWaveform(safeBuckets)
+        } finally {
+            safeRelease(decoder)
+            safeRelease(extractor)
+            safeClose(pfd)
+        }
+    }
+
+    private fun findAudioTrack(extractor: MediaExtractor): AudioTrackInfo? {
+        for (i in 0 until extractor.trackCount) {
+            val format = extractor.getTrackFormat(i)
+            val mime = format.getString(MediaFormat.KEY_MIME) ?: continue
+            if (mime.startsWith("audio/", ignoreCase = true)) {
+                return AudioTrackInfo(i, mime, format)
+            }
+        }
+        return null
+    }
+
+    private fun flatWaveform(bucketCount: Int): FloatArray {
+        return FloatArray(bucketCount) { WAVEFORM_FALLBACK_LEVEL }
+    }
+
+    private suspend fun sampleRawWaveform(
+        extractor: MediaExtractor,
+        startUs: Long,
+        endUs: Long,
+        windowUs: Long,
+        pcmEncoding: Int,
+        deadlineMs: Long,
+        rawPeaks: FloatArray,
+        sampled: BooleanArray
+    ) {
+        val bucketCount = rawPeaks.size
+        val bucketStepMs = (windowUs / 1_000L) / bucketCount.toLong()
+        val buf = ByteBuffer.allocate(64 * 1024).order(ByteOrder.LITTLE_ENDIAN)
+        if (bucketStepMs < WAVEFORM_SHORT_STEP_MS) {
+            extractor.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+            var packets = 0
+            while (packets < WAVEFORM_MAX_PACKETS_SEQUENTIAL && SystemClock.elapsedRealtime() < deadlineMs) {
+                coroutineContext.ensureActive()
+                buf.clear()
+                val size = extractor.readSampleData(buf, 0)
+                if (size < 0) break
+                val ptsUs = extractor.sampleTime
+                if (ptsUs > endUs) break
+                if (ptsUs >= startUs) {
+                    buf.position(0)
+                    buf.limit(size)
+                    val rms = computePcmRms(buf, pcmEncoding)
+                    val bucket = (((ptsUs - startUs) * bucketCount.toLong()) / windowUs)
+                        .toInt()
+                        .coerceIn(0, bucketCount - 1)
+                    if (rms > rawPeaks[bucket] || !sampled[bucket]) {
+                        rawPeaks[bucket] = maxOf(rawPeaks[bucket], rms)
+                        sampled[bucket] = true
+                    }
+                }
+                packets++
+                extractor.advance()
+            }
+        } else {
+            for (b in 0 until bucketCount) {
+                coroutineContext.ensureActive()
+                if (SystemClock.elapsedRealtime() >= deadlineMs) break
+                val targetUs = startUs + ((b.toLong() * windowUs) / bucketCount.toLong())
+                extractor.seekTo(targetUs, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+                buf.clear()
+                val size = extractor.readSampleData(buf, 0)
+                if (size > 0) {
+                    buf.position(0)
+                    buf.limit(size)
+                    rawPeaks[b] = computePcmRms(buf, pcmEncoding)
+                    sampled[b] = true
+                }
+            }
+        }
+    }
+
+    private suspend fun sampleCompressedSequential(
+        extractor: MediaExtractor,
+        decoder: MediaCodec,
+        startUs: Long,
+        endUs: Long,
+        windowUs: Long,
+        initialPcmEncoding: Int,
+        deadlineMs: Long,
+        rawPeaks: FloatArray,
+        sampled: BooleanArray
+    ) {
+        val bucketCount = rawPeaks.size
+        val decInfo = MediaCodec.BufferInfo()
+        var pcmEncoding = initialPcmEncoding
+        var inputDone = false
+        var outputDone = false
+        var packets = 0
+        var idleAfterInputDone = 0
+        extractor.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+
+        while (!outputDone && SystemClock.elapsedRealtime() < deadlineMs) {
+            coroutineContext.ensureActive()
+            if (!inputDone) {
+                val inIdx = decoder.dequeueInputBuffer(WAVEFORM_DECODE_TIMEOUT_US)
+                if (inIdx >= 0) {
+                    val inBuf = decoder.getInputBuffer(inIdx)
+                    if (inBuf != null) {
+                        inBuf.clear()
+                        val size = extractor.readSampleData(inBuf, 0)
+                        val ptsUs = extractor.sampleTime
+                        if (size < 0 || ptsUs > endUs || packets >= WAVEFORM_MAX_PACKETS_SEQUENTIAL) {
+                            decoder.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                            inputDone = true
+                        } else {
+                            decoder.queueInputBuffer(inIdx, 0, size, ptsUs.coerceAtLeast(0L), 0)
+                            packets++
+                            extractor.advance()
+                        }
+                    }
+                }
+            }
+
+            val outIdx = decoder.dequeueOutputBuffer(decInfo, WAVEFORM_DECODE_TIMEOUT_US)
+            when {
+                outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                    idleAfterInputDone = 0
+                    val outFormat = decoder.outputFormat
+                    if (outFormat.containsKey(MediaFormat.KEY_PCM_ENCODING)) {
+                        pcmEncoding = outFormat.getInteger(MediaFormat.KEY_PCM_ENCODING)
+                    }
+                }
+                outIdx >= 0 -> {
+                    idleAfterInputDone = 0
+                    val outBuf = decoder.getOutputBuffer(outIdx)
+                    val isEos = (decInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
+                    if (outBuf != null && decInfo.size > 0 && decInfo.presentationTimeUs >= startUs) {
+                        outBuf.position(decInfo.offset)
+                        outBuf.limit(decInfo.offset + decInfo.size)
+                        val rms = computePcmRms(outBuf, pcmEncoding)
+                        val bucket = (((decInfo.presentationTimeUs - startUs) * bucketCount.toLong()) / windowUs)
+                            .toInt()
+                            .coerceIn(0, bucketCount - 1)
+                        rawPeaks[bucket] = maxOf(rawPeaks[bucket], rms)
+                        sampled[bucket] = true
+                    }
+                    decoder.releaseOutputBuffer(outIdx, false)
+                    if (isEos || decInfo.presentationTimeUs > endUs) outputDone = true
+                }
+                outIdx == MediaCodec.INFO_TRY_AGAIN_LATER && inputDone -> {
+                    idleAfterInputDone++
+                    if (idleAfterInputDone >= WAVEFORM_MAX_EOS_IDLE_LOOPS) outputDone = true
+                }
+            }
+        }
+    }
+
+    private suspend fun sampleCompressedSparse(
+        extractor: MediaExtractor,
+        decoder: MediaCodec,
+        startUs: Long,
+        windowUs: Long,
+        initialPcmEncoding: Int,
+        deadlineMs: Long,
+        rawPeaks: FloatArray,
+        sampled: BooleanArray
+    ) {
+        val bucketCount = rawPeaks.size
+        val decInfo = MediaCodec.BufferInfo()
+        var pcmEncoding = initialPcmEncoding
+
+        for (b in 0 until bucketCount) {
+            coroutineContext.ensureActive()
+            if (SystemClock.elapsedRealtime() >= deadlineMs) break
+            val targetUs = startUs + ((b.toLong() * windowUs) / bucketCount.toLong())
+            if (b > 0) decoder.flush()
+            extractor.seekTo(targetUs, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+
+            var fed = 0
+            var gotSample = false
+            var attempts = 0
+            while (!gotSample && attempts < WAVEFORM_MAX_DEQUEUE_PER_BUCKET &&
+                SystemClock.elapsedRealtime() < deadlineMs
+            ) {
+                attempts++
+                if (fed < WAVEFORM_MAX_PACKETS_PER_BUCKET) {
+                    val inIdx = decoder.dequeueInputBuffer(WAVEFORM_DECODE_TIMEOUT_US)
+                    if (inIdx >= 0) {
+                        val inBuf = decoder.getInputBuffer(inIdx)
+                        if (inBuf != null) {
+                            inBuf.clear()
+                            val size = extractor.readSampleData(inBuf, 0)
+                            if (size < 0) {
+                                fed = WAVEFORM_MAX_PACKETS_PER_BUCKET
+                            } else {
+                                decoder.queueInputBuffer(
+                                    inIdx,
+                                    0,
+                                    size,
+                                    extractor.sampleTime.coerceAtLeast(0L),
+                                    0
+                                )
+                                fed++
+                                extractor.advance()
+                            }
+                        }
+                    }
+                }
+
+                val outIdx = decoder.dequeueOutputBuffer(decInfo, WAVEFORM_DECODE_TIMEOUT_US)
+                when {
+                    outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                        val outFormat = decoder.outputFormat
+                        if (outFormat.containsKey(MediaFormat.KEY_PCM_ENCODING)) {
+                            pcmEncoding = outFormat.getInteger(MediaFormat.KEY_PCM_ENCODING)
+                        }
+                    }
+                    outIdx >= 0 -> {
+                        val outBuf = decoder.getOutputBuffer(outIdx)
+                        if (outBuf != null && decInfo.size > 0) {
+                            outBuf.position(decInfo.offset)
+                            outBuf.limit(decInfo.offset + decInfo.size)
+                            rawPeaks[b] = computePcmRms(outBuf, pcmEncoding)
+                            sampled[b] = true
+                            gotSample = true
+                        }
+                        decoder.releaseOutputBuffer(outIdx, false)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun computePcmRms(buffer: ByteBuffer, pcmEncoding: Int): Float {
+        val dup = buffer.duplicate().order(ByteOrder.LITTLE_ENDIAN)
+        var sumSq = 0.0
+        var count = 0
+        when (pcmEncoding) {
+            AudioFormat.ENCODING_PCM_FLOAT -> {
+                while (dup.remaining() >= 4 && count < 512) {
+                    val sample = dup.float.toDouble()
+                    if (sample.isFinite()) {
+                        val clamped = sample.coerceIn(-1.0, 1.0)
+                        sumSq += clamped * clamped
+                        count++
+                    }
+                }
+            }
+            AudioFormat.ENCODING_PCM_8BIT -> {
+                while (dup.hasRemaining() && count < 1024) {
+                    val sample = ((dup.get().toInt() and 0xFF) - 128) / 128.0
+                    sumSq += sample * sample
+                    count++
+                }
+            }
+            else -> {
+                while (dup.remaining() >= 2 && count < 1024) {
+                    val sample = dup.short.toDouble() / 32768.0
+                    sumSq += sample * sample
+                    count++
+                }
+            }
+        }
+        if (count == 0) return 0f
+        return sqrt(sumSq / count.toDouble()).toFloat().coerceIn(0f, 1f)
+    }
+
+    private fun fillMissingWaveformSamples(rawPeaks: FloatArray, sampled: BooleanArray): FloatArray {
+        val filled = rawPeaks.copyOf()
+        var lastValid = -1
+        for (i in filled.indices) {
+            if (sampled[i]) {
+                lastValid = i
+            } else if (lastValid >= 0) {
+                filled[i] = filled[lastValid]
+            }
+        }
+        var nextValid = -1
+        for (i in filled.indices.reversed()) {
+            if (sampled[i]) {
+                nextValid = i
+            } else if (!sampled[i] && nextValid >= 0 && filled[i] == 0f) {
+                filled[i] = filled[nextValid]
+            }
+        }
+        return filled
+    }
+
+    /**
+     * Normalizes decoded waveform RMS buckets into `[0.1f, 1.0f]` for UI rendering.
+     * Truly silent decoded inputs (`max <= 1e-5f`) map cleanly to minimum bars (`0.1f`).
+     */
+    internal fun normalizeWaveformBuckets(raw: FloatArray): FloatArray {
+        if (raw.isEmpty()) return FloatArray(0)
+        var maxPeak = 0f
+        for (value in raw) {
+            if (value.isFinite() && value > maxPeak) {
+                maxPeak = value
+            }
+        }
+        if (maxPeak <= WAVEFORM_SILENCE_EPSILON) {
+            return FloatArray(raw.size) { WAVEFORM_MIN_NORMALIZED }
+        }
+        val scale = 1f - WAVEFORM_MIN_NORMALIZED
+        return FloatArray(raw.size) { i ->
+            val v = raw[i].takeIf { it.isFinite() } ?: 0f
+            WAVEFORM_MIN_NORMALIZED + scale * (abs(v) / maxPeak).coerceIn(0f, 1f)
         }
     }
 
@@ -716,11 +1242,11 @@ object StickerAudioProcessor {
             ?: throw IllegalArgumentException("Missing audio MIME type")
         var sampleRate = resolveSampleRateHz(inputFormat).coerceIn(8_000, 48_000)
         var sourceChannels = if (inputFormat.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
-            inputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceIn(1, 2)
+            inputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
         } else {
             1
         }
-        var outputChannels = if (forceMono) 1 else sourceChannels
+        var outputChannels = if (forceMono || sourceChannels == 1) 1 else 2
         var maxPcmFrames = (clampedRangeMs * sampleRate.toLong()) / 1_000L
         var maxAacFrames = computeMaxAacFrames(sampleRate, min(clampedRangeMs, MAX_DURATION_MS))
         var encFrameDurationUs = computeAacFrameDurationUs(sampleRate)
@@ -805,8 +1331,8 @@ object StickerAudioProcessor {
                             encFrameDurationUs = computeAacFrameDurationUs(sampleRate)
                         }
                         if (decFormat.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
-                            sourceChannels = decFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceIn(1, 2)
-                            outputChannels = if (forceMono) 1 else sourceChannels
+                            sourceChannels = decFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
+                            outputChannels = if (forceMono || sourceChannels == 1) 1 else 2
                         }
                         Log.d(TAG, "Decoder output format: ${sampleRate}Hz, ${sourceChannels}ch -> out ${outputChannels}ch")
                     } else if (outIdx >= 0) {
@@ -821,11 +1347,11 @@ object StickerAudioProcessor {
                                 outBuf.limit(decInfo.offset + decInfo.size)
                                 val rawPcm = ByteArray(decInfo.size)
                                 outBuf.get(rawPcm)
-                                val converted = if (sourceChannels == 2 && outputChannels == 1) {
-                                    downmixStereoPcm16ToMono(rawPcm)
-                                } else {
-                                    rawPcm
-                                }
+                                val converted = downmixPcmToStereoOrMono(
+                                    pcm = rawPcm,
+                                    sourceChannels = sourceChannels,
+                                    forceMono = forceMono
+                                )
                                 val bytesPerSample = 2 * outputChannels
                                 val chunkFrames = (converted.size / bytesPerSample).toLong()
                                 val remainingPcmFrames = (maxPcmFrames - fedPcmFrames).coerceAtLeast(0L)
@@ -965,18 +1491,101 @@ object StickerAudioProcessor {
         }
     }
 
-    private fun downmixStereoPcm16ToMono(stereo: ByteArray): ByteArray {
-        val samplePairs = stereo.size / 4
-        val mono = ByteArray(samplePairs * 2)
-        for (i in 0 until samplePairs) {
-            val idx = i * 4
-            val left = ((stereo[idx + 1].toInt() shl 8) or (stereo[idx].toInt() and 0xFF)).toShort().toInt()
-            val right = ((stereo[idx + 3].toInt() shl 8) or (stereo[idx + 2].toInt() and 0xFF)).toShort().toInt()
-            val avg = ((left + right) / 2).toShort().toInt()
-            mono[i * 2] = (avg and 0xFF).toByte()
-            mono[i * 2 + 1] = ((avg ushr 8) and 0xFF).toByte()
+    /**
+     * Downmixes interleaved signed 16-bit little-endian PCM from [sourceChannels] to
+     * mono (when [forceMono] or `sourceChannels == 1`) or stereo (2 channels).
+     * Handles `> 2` channel layouts safely (including standard 5.1 channel order) without
+     * stride corruption or integer overflow/clipping.
+     */
+    internal fun downmixPcmToStereoOrMono(
+        pcm: ByteArray,
+        sourceChannels: Int,
+        forceMono: Boolean
+    ): ByteArray {
+        if (sourceChannels <= 0 || pcm.size < sourceChannels * 2) return ByteArray(0)
+        val targetChannels = if (forceMono || sourceChannels == 1) 1 else 2
+        val srcBytesPerFrame = sourceChannels * 2
+        val frameCount = pcm.size / srcBytesPerFrame
+        if (sourceChannels == targetChannels) {
+            val alignedLen = frameCount * srcBytesPerFrame
+            return if (alignedLen == pcm.size) pcm else pcm.copyOfRange(0, alignedLen)
         }
-        return mono
+
+        val out = ByteArray(frameCount * targetChannels * 2)
+        for (frame in 0 until frameCount) {
+            val base = frame * srcBytesPerFrame
+            if (targetChannels == 1) {
+                var sum = 0L
+                for (ch in 0 until sourceChannels) {
+                    sum += readPcm16Le(pcm, base + ch * 2).toLong()
+                }
+                val mono = (sum / sourceChannels.toLong())
+                    .toInt()
+                    .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                writePcm16Le(out, frame * 2, mono)
+            } else {
+                val (left, right) = mixFrameToStereo(pcm, base, sourceChannels)
+                val outIdx = frame * 4
+                writePcm16Le(out, outIdx, left)
+                writePcm16Le(out, outIdx + 2, right)
+            }
+        }
+        return out
+    }
+
+    private fun mixFrameToStereo(pcm: ByteArray, base: Int, sourceChannels: Int): Pair<Int, Int> {
+        if (sourceChannels == 6) {
+            // ISO/Android standard 5.1 order: FL(0), FR(1), FC(2), LFE(3), BL/SL(4), BR/SR(5)
+            val fl = readPcm16Le(pcm, base)
+            val fr = readPcm16Le(pcm, base + 2)
+            val fc = readPcm16Le(pcm, base + 4)
+            val bl = readPcm16Le(pcm, base + 8)
+            val br = readPcm16Le(pcm, base + 10)
+            val left = ((fl * 1000L + fc * 707L + bl * 707L) / 2414L)
+                .toInt()
+                .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+            val right = ((fr * 1000L + fc * 707L + br * 707L) / 2414L)
+                .toInt()
+                .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+            return left to right
+        }
+        var leftSum = 0L
+        var rightSum = 0L
+        var leftCount = 0L
+        var rightCount = 0L
+        val hasCenter = sourceChannels >= 3 && (sourceChannels % 2 == 1)
+        for (ch in 0 until sourceChannels) {
+            val sample = readPcm16Le(pcm, base + ch * 2).toLong()
+            when {
+                hasCenter && ch == 2 -> {
+                    leftSum += sample
+                    rightSum += sample
+                    leftCount++
+                    rightCount++
+                }
+                ch % 2 == 0 -> {
+                    leftSum += sample
+                    leftCount++
+                }
+                else -> {
+                    rightSum += sample
+                    rightCount++
+                }
+            }
+        }
+        val left = if (leftCount > 0L) (leftSum / leftCount).toInt() else 0
+        val right = if (rightCount > 0L) (rightSum / rightCount).toInt() else 0
+        return left.coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()) to
+            right.coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+    }
+
+    private fun readPcm16Le(buf: ByteArray, offset: Int): Int {
+        return ((buf[offset + 1].toInt() shl 8) or (buf[offset].toInt() and 0xFF)).toShort().toInt()
+    }
+
+    private fun writePcm16Le(buf: ByteArray, offset: Int, sample: Int) {
+        buf[offset] = (sample and 0xFF).toByte()
+        buf[offset + 1] = ((sample ushr 8) and 0xFF).toByte()
     }
 
     private data class StcoPatch(
@@ -1565,6 +2174,37 @@ object StickerAudioProcessor {
         return flags
     }
 
+    private fun measureAudioDurationMs(context: Context, uri: Uri): Long {
+        val retriever = MediaMetadataRetriever()
+        var pfd: ParcelFileDescriptor? = null
+        return try {
+            try {
+                retriever.setDataSource(context, uri)
+            } catch (e: Exception) {
+                pfd = context.contentResolver.openFileDescriptor(uri, "r") ?: throw e
+                val statSize = pfd.statSize
+                if (statSize > 0L) {
+                    retriever.setDataSource(pfd.fileDescriptor, 0L, statSize)
+                } else {
+                    retriever.setDataSource(pfd.fileDescriptor)
+                }
+            }
+            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                ?.toLongOrNull()
+                ?: 0L
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to measure audio duration for $uri: ${e.message}")
+            0L
+        } finally {
+            try {
+                retriever.release()
+            } catch (e: Exception) {
+                Log.w(TAG, "MediaMetadataRetriever release warning: ${e.message}")
+            }
+            safeClose(pfd)
+        }
+    }
+
     private fun measureAudioDurationMs(file: File): Long {
         val retriever = MediaMetadataRetriever()
         return try {
@@ -1631,6 +2271,9 @@ object StickerAudioProcessor {
 class StickerAudioPlayer(context: Context) {
     private val appContext = context.applicationContext
     private var player: ExoPlayer? = null
+    private var activeStateCallback: ((Boolean) -> Unit)? = null
+    private var activeClipStartMs: Long = 0L
+    private var activeClipEndMs: Long? = null
 
     private val _currentlyPlayingId = MutableStateFlow<String?>(null)
     val currentlyPlayingId: StateFlow<String?> = _currentlyPlayingId.asStateFlow()
@@ -1644,21 +2287,28 @@ class StickerAudioPlayer(context: Context) {
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             _isPlaying.value = isPlaying
+            activeStateCallback?.invoke(isPlaying)
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (playbackState == Player.STATE_ENDED) {
+                val cb = activeStateCallback
+                activeStateCallback = null
                 _isPlaying.value = false
                 _currentlyPlayingId.value = null
+                cb?.invoke(false)
             }
         }
 
         override fun onPlayerError(error: PlaybackException) {
-            val msg = "Gagal memutar audio stiker: ${error.localizedMessage ?: error.errorCodeName}"
+            val msg = "Failed to play sticker audio: ${error.localizedMessage ?: error.errorCodeName}"
             Log.e(TAG, msg, error)
+            val cb = activeStateCallback
+            activeStateCallback = null
             _lastError.value = msg
             _isPlaying.value = false
             _currentlyPlayingId.value = null
+            cb?.invoke(false)
         }
     }
 
@@ -1676,8 +2326,9 @@ class StickerAudioPlayer(context: Context) {
 
         val file = File(audioPath)
         if (audioPath.isBlank() || !file.exists() || !file.isFile || file.length() <= 0L) {
-            val msg = "File audio stiker tidak ditemukan atau kosong."
+            val msg = "Sticker audio file is missing or empty."
             Log.e(TAG, "$msg Path='$audioPath', stickerId='$stickerId'")
+            clearActiveCallback(notifyStopped = true)
             _lastError.value = msg
             _isPlaying.value = false
             _currentlyPlayingId.value = null
@@ -1685,17 +2336,23 @@ class StickerAudioPlayer(context: Context) {
         }
 
         try {
+            clearActiveCallback(notifyStopped = true)
             val exo = ensurePlayer()
             val mediaItemBuilder = MediaItem.Builder().setUri(Uri.fromFile(file))
             if (endMs != null) {
                 val safeStart = startMs.coerceAtLeast(0L)
                 val safeEnd = endMs.coerceAtLeast(safeStart + 1L)
+                activeClipStartMs = safeStart
+                activeClipEndMs = safeEnd
                 mediaItemBuilder.setClippingConfiguration(
                     MediaItem.ClippingConfiguration.Builder()
                         .setStartPositionMs(safeStart)
                         .setEndPositionMs(safeEnd)
                         .build()
                 )
+            } else {
+                activeClipStartMs = 0L
+                activeClipEndMs = null
             }
 
             _lastError.value = null
@@ -1708,7 +2365,7 @@ class StickerAudioPlayer(context: Context) {
             exo.prepare()
             exo.playWhenReady = true
         } catch (e: Exception) {
-            val msg = "Gagal memulai audio stiker: ${e.localizedMessage ?: e.javaClass.simpleName}"
+            val msg = "Failed to start sticker audio: ${e.localizedMessage ?: e.javaClass.simpleName}"
             Log.e(TAG, "$msg (stickerId='$stickerId')", e)
             _lastError.value = msg
             _isPlaying.value = false
@@ -1716,43 +2373,147 @@ class StickerAudioPlayer(context: Context) {
         }
     }
 
+    /**
+     * Toggles looping preview playback of a pre-save `content://` (or file) [uri] clipped to
+     * `[startMs, endMs]`. Releases the underlying player cleanly when toggled off or stopped.
+     */
+    fun togglePlayUri(
+        context: Context,
+        uri: Uri,
+        startMs: Long,
+        endMs: Long,
+        onStateChanged: (Boolean) -> Unit = {}
+    ) {
+        val uriKey = uri.toString()
+        if (_currentlyPlayingId.value == uriKey && (_isPlaying.value || player?.playWhenReady == true)) {
+            val prev = activeStateCallback
+            stop()
+            if (prev !== onStateChanged) {
+                onStateChanged(false)
+            }
+            return
+        }
+
+        val safeStart = startMs.coerceAtLeast(0L)
+        val safeEnd = endMs.coerceAtLeast(safeStart + 1L)
+        try {
+            clearActiveCallback(notifyStopped = true)
+            activeStateCallback = onStateChanged
+            activeClipStartMs = safeStart
+            activeClipEndMs = safeEnd
+            val exo = ensurePlayer(context.applicationContext)
+            val mediaItem = MediaItem.Builder()
+                .setUri(uri)
+                .setClippingConfiguration(
+                    MediaItem.ClippingConfiguration.Builder()
+                        .setStartPositionMs(safeStart)
+                        .setEndPositionMs(safeEnd)
+                        .build()
+                )
+                .build()
+
+            _lastError.value = null
+            _currentlyPlayingId.value = uriKey
+            exo.stop()
+            exo.clearMediaItems()
+            exo.setMediaItem(mediaItem)
+            exo.repeatMode = Player.REPEAT_MODE_ONE
+            exo.volume = 1f
+            exo.prepare()
+            exo.playWhenReady = true
+        } catch (e: Exception) {
+            val msg = "Failed to preview audio URI: ${e.localizedMessage ?: e.javaClass.simpleName}"
+            Log.e(TAG, "$msg (uri='$uri')", e)
+            val cb = activeStateCallback
+            activeStateCallback = null
+            activeClipStartMs = 0L
+            activeClipEndMs = null
+            _lastError.value = msg
+            _isPlaying.value = false
+            _currentlyPlayingId.value = null
+            cb?.invoke(false)
+        }
+    }
+
+    /**
+     * Seeks playback to [ms] in the source audio timeline (accounting for active trim clipping).
+     */
+    fun seekTo(ms: Long) {
+        val exo = player ?: return
+        try {
+            val clipEnd = activeClipEndMs
+            if (clipEnd != null) {
+                val clamped = ms.coerceIn(activeClipStartMs, clipEnd)
+                exo.seekTo((clamped - activeClipStartMs).coerceAtLeast(0L))
+            } else {
+                exo.seekTo(ms.coerceAtLeast(0L))
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Error seeking audio player to ${ms}ms: ${e.message}")
+        }
+    }
+
+    /**
+     * Returns the current playback position in the source audio timeline (milliseconds).
+     */
+    fun currentPositionMs(): Long {
+        val exo = player ?: return 0L
+        return try {
+            val rawPos = exo.currentPosition.coerceAtLeast(0L)
+            val clipEnd = activeClipEndMs
+            if (clipEnd != null) {
+                (activeClipStartMs + rawPos).coerceIn(activeClipStartMs, clipEnd)
+            } else {
+                rawPos
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Error reading audio player position: ${e.message}")
+            0L
+        }
+    }
+
     fun stop() {
+        val cb = activeStateCallback
+        activeStateCallback = null
+        activeClipStartMs = 0L
+        activeClipEndMs = null
         try {
             player?.let { exo ->
                 exo.playWhenReady = false
                 exo.stop()
                 exo.clearMediaItems()
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "Error stopping audio player: ${e.message}")
-        } finally {
-            _isPlaying.value = false
-            _currentlyPlayingId.value = null
-        }
-    }
-
-    fun release() {
-        try {
-            player?.let { exo ->
                 exo.removeListener(playerListener)
                 exo.release()
             }
         } catch (e: Exception) {
-            Log.w(TAG, "Error releasing audio player: ${e.message}")
+            Log.w(TAG, "Error stopping audio player: ${e.message}")
         } finally {
             player = null
             _isPlaying.value = false
             _currentlyPlayingId.value = null
+            cb?.invoke(false)
         }
     }
 
-    private fun ensurePlayer(): ExoPlayer {
+    fun release() {
+        stop()
+    }
+
+    private fun clearActiveCallback(notifyStopped: Boolean) {
+        val cb = activeStateCallback
+        activeStateCallback = null
+        if (notifyStopped) {
+            cb?.invoke(false)
+        }
+    }
+
+    private fun ensurePlayer(ctx: Context = appContext): ExoPlayer {
         player?.let { return it }
         val audioAttributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
-        return ExoPlayer.Builder(appContext)
+        return ExoPlayer.Builder(ctx)
             .build()
             .apply {
                 setAudioAttributes(audioAttributes, true)

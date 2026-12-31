@@ -16,6 +16,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.platform.LocalContext
 import com.example.stickerme.BuildConfig
+import com.example.stickerme.R
 import com.example.stickerme.data.StickerPack
 import com.example.stickerme.data.StickerRepository
 import kotlinx.coroutines.Dispatchers
@@ -129,7 +130,10 @@ object WhatsAppExporter {
                     }
                 }
                 else -> {
-                    val message = "Unexpected result code from WhatsApp: ${result.resultCode}"
+                    val message = context.getString(
+                        R.string.export_unexpected_result,
+                        result.resultCode
+                    )
                     Log.w(TAG, message)
                     currentOnResult(ExportResult.Error(message))
                 }
@@ -146,7 +150,10 @@ object WhatsAppExporter {
                     }
                     !targetPackage.isNullOrBlank() &&
                         installedTargets.none { it.packageName == targetPackage } -> {
-                        val msg = "Selected target app '$targetPackage' is not installed."
+                        val msg = context.getString(
+                            R.string.export_target_not_installed,
+                            targetPackage
+                        )
                         Log.e(TAG, msg)
                         currentOnResult(ExportResult.Error(msg))
                     }
@@ -157,8 +164,12 @@ object WhatsAppExporter {
                                     .preparePackForWhatsAppExport(pack.identifier)
                                     .getOrElse { err ->
                                         return@withContext ExportPrepOutcome.Failed(
-                                            "Gagal menyiapkan pack untuk WhatsApp: " +
-                                                (err.message ?: "konversi stiker gagal.")
+                                            context.getString(
+                                                R.string.export_prep_failed,
+                                                err.message ?: context.getString(
+                                                    R.string.export_sticker_conversion_failed
+                                                )
+                                            )
                                         )
                                     }
                                 val validation = WhatsAppExportValidator.validatePack(
@@ -214,7 +225,9 @@ object WhatsAppExporter {
                                             Log.e(TAG, "ActivityNotFoundException launching WhatsApp export", e)
                                             currentOnResult(ExportResult.NoWhatsAppInstalled)
                                         } catch (e: Exception) {
-                                            val msg = e.message ?: "Failed to launch WhatsApp export."
+                                            val msg = e.message ?: context.getString(
+                                                R.string.export_launch_failed
+                                            )
                                             Log.e(TAG, "Unexpected error launching WhatsApp export: $msg", e)
                                             currentOnResult(ExportResult.Error(msg))
                                         }

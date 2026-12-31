@@ -1,6 +1,8 @@
 package com.example.stickerme.ui.editor
 
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.SystemClock
@@ -12,26 +14,33 @@ import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.material.icons.Icons
@@ -40,12 +49,16 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCut
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.EmojiEmotions
 import androidx.compose.material.icons.rounded.FontDownload
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -86,13 +99,18 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -114,12 +132,19 @@ import com.example.stickerme.R
 import com.example.stickerme.data.StickerItem
 import com.example.stickerme.data.StickerPack
 import com.example.stickerme.data.StickerRepository
+import com.example.stickerme.engine.StickerAudioPlayer
 import com.example.stickerme.engine.StickerAudioProcessor
 import com.example.stickerme.engine.StickerTextRenderer
 import com.example.stickerme.engine.VideoMetadata
 import com.example.stickerme.engine.VideoThumbnailExtractor
 import com.example.stickerme.native.NativeCropRect
 import com.example.stickerme.native.StickerCoreBridge
+import com.example.stickerme.ui.editor.shared.AudioClipState
+import com.example.stickerme.ui.editor.shared.AudioTrimmerBar
+import com.example.stickerme.ui.editor.shared.AudioTrimmerLabels
+import com.example.stickerme.ui.editor.shared.EditorToolId
+import com.example.stickerme.ui.editor.shared.EditorToolItem
+import com.example.stickerme.ui.editor.shared.EditorToolsDock
 import com.example.stickerme.ui.editor.shared.SharedCropViewport
 import com.example.stickerme.ui.editor.shared.rememberCropViewportState
 import com.example.stickerme.utils.DurationValidator
@@ -143,6 +168,9 @@ private const val LONG_VIDEO_WINDOW_MS = 30_000L
 private const val LONG_VIDEO_NUDGE_STEP_MS = 15_000L
 private const val THUMBNAIL_DEBOUNCE_MS = 120L
 private const val THUMBNAIL_BUCKET_MS = 1_000L
+private const val AUDIO_WAVEFORM_BUCKETS = 48
+private const val MAX_STICKER_EMOJIS = 3
+private const val DEFAULT_STICKER_EMOJI = "🙂"
 
 private val CURATED_STICKER_EMOJIS = listOf(
     "🙂", "😂", "🤣", "😍", "🔥", "❤️", "😭", "👍",
@@ -155,6 +183,12 @@ private enum class TrimmerDragMode {
     LEFT_HANDLE,
     RIGHT_HANDLE,
     SLIDE_WINDOW
+}
+
+private enum class VideoAudioMode {
+    ORIGINAL,
+    NONE,
+    CUSTOM
 }
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -179,13 +213,22 @@ fun VideoEditorScreen(
     var showDurationLimitDialog by remember(videoUri) { mutableStateOf(false) }
     var metadataError by remember(videoUri) { mutableStateOf<String?>(null) }
 
-    // Trim, viewport window & audio state
+    // Modular dock & video trim state
+    var activeTool by remember(videoUri) { mutableStateOf<EditorToolId?>(EditorToolId.TRIM) }
     var trimStartMs by remember(videoUri) { mutableLongStateOf(0L) }
     var trimEndMs by remember(videoUri) { mutableLongStateOf(0L) }
     var windowStartMs by remember(videoUri) { mutableLongStateOf(0L) }
-    var useAudio by remember(videoUri) { mutableStateOf(true) }
     var isTrimming by remember(videoUri) { mutableStateOf(false) }
     var currentPlayheadMs by remember(videoUri) { mutableLongStateOf(0L) }
+
+    // Audio routing & custom audio state (<= 30m source, <= 10s trim)
+    var audioMode by remember(videoUri) { mutableStateOf(VideoAudioMode.NONE) }
+    var customAudioClip by remember(videoUri) { mutableStateOf<AudioClipState?>(null) }
+    var customAudioWindowStartMs by remember(videoUri) { mutableLongStateOf(0L) }
+    var customAudioPlayheadMs by remember(videoUri) { mutableLongStateOf(0L) }
+    var isCustomAudioPlaying by remember(videoUri) { mutableStateOf(false) }
+    var isCustomAudioDragging by remember(videoUri) { mutableStateOf(false) }
+    val customAudioPlayer = remember(videoUri) { StickerAudioPlayer(context) }
 
     // Filmstrip thumbnails (ownership stays with VideoThumbnailExtractor's LRU cache; do not recycle here).
     var thumbnails by remember(videoUri) { mutableStateOf<List<Bitmap>>(emptyList()) }
@@ -208,7 +251,7 @@ fun VideoEditorScreen(
     }
 
     // Emoji & menu state
-    var selectedEmojis by remember { mutableStateOf(listOf("🙂")) }
+    var selectedEmojis by remember { mutableStateOf(listOf(DEFAULT_STICKER_EMOJI)) }
     var showEmojiDialog by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
 
@@ -218,6 +261,21 @@ fun VideoEditorScreen(
     var saveProgress by remember { mutableFloatStateOf(0f) }
     var errorDialogTitle by remember { mutableStateOf<String?>(null) }
     var errorDialogMessage by remember { mutableStateOf<String?>(null) }
+
+    // Helper to stop custom audio preview cleanly whenever routing changes or user interacts.
+    val stopCustomAudioPreview: () -> Unit = {
+        customAudioPlayer.stop()
+        isCustomAudioPlaying = false
+    }
+
+    // Surface any StickerAudioPlayer playback errors via snackbar.
+    LaunchedEffect(customAudioPlayer) {
+        customAudioPlayer.lastError.collect { err ->
+            if (!err.isNullOrBlank()) {
+                snackbarHostState.showSnackbar(err)
+            }
+        }
+    }
 
     // Load video metadata asynchronously on IO (defensive >30m check!)
     LaunchedEffect(videoUri) {
@@ -241,13 +299,17 @@ fun VideoEditorScreen(
                     trimEndMs = defaultRange.endMs
                     windowStartMs = 0L
                     currentPlayheadMs = defaultRange.startMs
-                    useAudio = meta.hasAudioTrack
+                    audioMode = if (meta.hasAudioTrack) {
+                        VideoAudioMode.ORIGINAL
+                    } else {
+                        VideoAudioMode.NONE
+                    }
                     viewportState.setMediaSize(meta.orientedWidth, meta.orientedHeight)
                 }
             },
             onFailure = { err ->
                 Log.e(VIDEO_EDITOR_TAG, "Metadata load failed: ${err.message}", err)
-                metadataError = err.localizedMessage ?: "Video tidak dapat dibaca atau format tidak didukung."
+                metadataError = err.localizedMessage ?: context.getString(R.string.video_read_error)
             }
         )
         isLoadingMetadata = false
@@ -302,6 +364,47 @@ fun VideoEditorScreen(
         )
     }
 
+    // Custom audio waveform extraction (debounced on window jumps when > 60s).
+    val customAudioUri = customAudioClip?.uri
+    val customAudioDurationMs = customAudioClip?.sourceDurationMs ?: 0L
+    val isLongAudio = customAudioDurationMs > SHORT_VIDEO_THRESHOLD_MS
+    val visibleAudioWindowDurationMs = if (isLongAudio) LONG_VIDEO_WINDOW_MS else customAudioDurationMs
+    val maxAudioWindowStartMs = (customAudioDurationMs - visibleAudioWindowDurationMs).coerceAtLeast(0L)
+    val clampedAudioWindowStartMs = customAudioWindowStartMs.coerceIn(0L, maxAudioWindowStartMs)
+    val bucketedAudioWindowStartMs = if (isLongAudio) {
+        val rawBucket = ((clampedAudioWindowStartMs + THUMBNAIL_BUCKET_MS / 2L) / THUMBNAIL_BUCKET_MS) *
+            THUMBNAIL_BUCKET_MS
+        rawBucket.coerceIn(0L, maxAudioWindowStartMs)
+    } else {
+        0L
+    }
+
+    LaunchedEffect(customAudioUri, customAudioDurationMs, bucketedAudioWindowStartMs) {
+        val targetUri = customAudioUri ?: return@LaunchedEffect
+        if (customAudioDurationMs <= 0L) return@LaunchedEffect
+        val existing = customAudioClip
+        if (existing != null && existing.uri == targetUri && existing.waveform.isNotEmpty() && isLongAudio) {
+            delay(THUMBNAIL_DEBOUNCE_MS)
+        }
+        val winStart = bucketedAudioWindowStartMs
+        val winEnd = if (isLongAudio) {
+            (winStart + LONG_VIDEO_WINDOW_MS).coerceAtMost(customAudioDurationMs)
+        } else {
+            customAudioDurationMs
+        }
+        val bars = StickerAudioProcessor.extractWaveformAmplitudes(
+            context = context,
+            uri = targetUri,
+            windowStartMs = winStart,
+            windowEndMs = winEnd,
+            bucketCount = AUDIO_WAVEFORM_BUCKETS
+        )
+        val latest = customAudioClip
+        if (latest != null && latest.uri == targetUri) {
+            customAudioClip = latest.copy(waveform = bars, isLoading = false, errorMessage = null)
+        }
+    }
+
     // Single ExoPlayer instance with AudioAttributes + automatic audio focus
     val exoPlayer = remember(videoUri, metadata != null) {
         val meta = metadata ?: return@remember null
@@ -321,7 +424,8 @@ fun VideoEditorScreen(
             playWhenReady = true
             addListener(object : Player.Listener {
                 override fun onPlayerError(error: PlaybackException) {
-                    val msg = "Gagal memutar pratinjau video: ${error.localizedMessage ?: error.errorCodeName}"
+                    val detail = error.localizedMessage ?: error.errorCodeName
+                    val msg = context.getString(R.string.video_preview_failed, detail)
                     Log.e(VIDEO_EDITOR_TAG, msg, error)
                     scope.launch {
                         snackbarHostState.showSnackbar(msg)
@@ -331,10 +435,22 @@ fun VideoEditorScreen(
         }
     }
 
-    // Keep volume synced immediately with audio toggle without re-preparing!
-    LaunchedEffect(exoPlayer, useAudio, metadata?.hasAudioTrack) {
+    // Strict playback audio routing: never play video audio and custom audio simultaneously.
+    LaunchedEffect(exoPlayer, audioMode, metadata?.hasAudioTrack) {
         val hasAudio = metadata?.hasAudioTrack == true
-        exoPlayer?.volume = if (useAudio && hasAudio) 1f else 0f
+        when (audioMode) {
+            VideoAudioMode.ORIGINAL -> {
+                exoPlayer?.volume = if (hasAudio) 1f else 0f
+                stopCustomAudioPreview()
+            }
+            VideoAudioMode.NONE -> {
+                exoPlayer?.volume = 0f
+                stopCustomAudioPreview()
+            }
+            VideoAudioMode.CUSTOM -> {
+                exoPlayer?.volume = 0f
+            }
+        }
     }
 
     // Smooth real-time playhead polling & [trimStartMs, trimEndMs] looping without re-preparing ExoPlayer.
@@ -358,17 +474,27 @@ fun VideoEditorScreen(
         }
     }
 
-    // Pause on background / stop, resume cleanly on foreground, release on dispose.
-    DisposableEffect(lifecycleOwner, exoPlayer) {
+    // Smooth custom audio playhead polling (read strictly inside AudioTrimmerBar Canvas draw scope).
+    LaunchedEffect(customAudioPlayer, isCustomAudioPlaying, isCustomAudioDragging) {
+        if (!isCustomAudioPlaying || isCustomAudioDragging) return@LaunchedEffect
+        while (true) {
+            customAudioPlayheadMs = customAudioPlayer.currentPositionMs()
+            delay(33L)
+        }
+    }
+
+    // Pause on background / stop, resume cleanly on foreground, release both players on dispose.
+    DisposableEffect(lifecycleOwner, exoPlayer, customAudioPlayer) {
         val observer = LifecycleEventObserver { _, event ->
-            val player = exoPlayer ?: return@LifecycleEventObserver
+            val player = exoPlayer
             when (event) {
                 Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
-                    player.playWhenReady = false
+                    player?.playWhenReady = false
+                    stopCustomAudioPreview()
                 }
                 Lifecycle.Event.ON_RESUME -> {
                     if (!isTrimming && !isSaving && !showDurationLimitDialog && metadataError == null) {
-                        player.playWhenReady = true
+                        player?.playWhenReady = true
                     }
                 }
                 else -> Unit
@@ -378,6 +504,7 @@ fun VideoEditorScreen(
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
             exoPlayer?.release()
+            customAudioPlayer.release()
         }
     }
 
@@ -405,6 +532,82 @@ fun VideoEditorScreen(
         }
     }
 
+    // Custom audio document picker (<= 30m source, zero-copy URI inspection via MediaExtractor).
+    val audioPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        try {
+            context.contentResolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        } catch (e: SecurityException) {
+            Log.d(VIDEO_EDITOR_TAG, "Persistable read grant unavailable for $uri: ${e.message}")
+        }
+        stopCustomAudioPreview()
+        scope.launch {
+            val inspectResult = withContext(Dispatchers.IO) {
+                StickerAudioProcessor.inspectAudioMetadata(context, uri)
+            }
+            inspectResult.fold(
+                onSuccess = { audioMeta ->
+                    when (DurationValidator.validateAudioDuration(audioMeta.durationMs)) {
+                        DurationValidator.ValidationResult.TooLong -> {
+                            errorDialogTitle = context.getString(R.string.warning)
+                            errorDialogMessage = context.getString(R.string.audio_max_duration)
+                        }
+                        DurationValidator.ValidationResult.TooShort -> {
+                            errorDialogTitle = context.getString(R.string.warning)
+                            errorDialogMessage = context.getString(R.string.audio_min_duration)
+                        }
+                        DurationValidator.ValidationResult.InvalidDuration -> {
+                            errorDialogTitle = context.getString(R.string.error)
+                            errorDialogMessage = context.getString(R.string.audio_invalid_duration)
+                        }
+                        DurationValidator.ValidationResult.Valid -> {
+                            val targetClipLen = (trimEndMs - trimStartMs).coerceIn(
+                                DurationValidator.MIN_TRIM_DURATION_MS,
+                                DurationValidator.MAX_TRIM_DURATION_MS
+                            )
+                            val initEndMs = min(audioMeta.durationMs, targetClipLen)
+                            val displayName = audioMeta.displayName?.takeIf { it.isNotBlank() }
+                                ?: context.getString(R.string.audio_attached_label)
+                            customAudioWindowStartMs = 0L
+                            customAudioPlayheadMs = 0L
+                            customAudioClip = AudioClipState(
+                                uri = uri,
+                                displayName = displayName,
+                                sourceDurationMs = audioMeta.durationMs,
+                                trimStartMs = 0L,
+                                trimEndMs = initEndMs,
+                                waveform = FloatArray(0),
+                                isLoading = true
+                            )
+                            audioMode = VideoAudioMode.CUSTOM
+                        }
+                    }
+                },
+                onFailure = { err ->
+                    Log.e(VIDEO_EDITOR_TAG, "Audio inspection failed: ${err.message}", err)
+                    errorDialogTitle = context.getString(R.string.error)
+                    errorDialogMessage = err.localizedMessage ?: context.getString(R.string.audio_read_error)
+                }
+            )
+        }
+    }
+
+    val launchAudioPicker: () -> Unit = {
+        try {
+            audioPickerLauncher.launch(arrayOf("audio/*"))
+        } catch (e: ActivityNotFoundException) {
+            Log.e(VIDEO_EDITOR_TAG, "Audio picker unavailable: ${e.message}", e)
+            scope.launch {
+                snackbarHostState.showSnackbar(context.getString(R.string.audio_picker_unavailable))
+            }
+        }
+    }
+
     // Font import launcher (.ttf / .otf preserved via repository.saveImportedFont)
     val fontPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -416,7 +619,7 @@ fun VideoEditorScreen(
                     val displayName = resolveDocumentDisplayName(context, fontUri) ?: "custom_font.ttf"
                     val stream = context.contentResolver.openInputStream(fontUri)
                         ?: return@withContext Result.failure<File>(
-                            IllegalStateException("Tidak dapat membuka file font.")
+                            IllegalStateException(context.getString(R.string.font_open_failed))
                         )
                     stream.use { input ->
                         repository.saveImportedFont(displayName, input)
@@ -433,13 +636,33 @@ fun VideoEditorScreen(
                     activeLayerId?.let { id ->
                         textLayers.firstOrNull { it.id == id }?.fontPath = savedFont.absolutePath
                     }
-                    snackbarHostState.showSnackbar("Font diimpor: ${savedFont.name}")
+                    snackbarHostState.showSnackbar(
+                        context.getString(R.string.text_font_imported, savedFont.name)
+                    )
                 },
                 onFailure = { err ->
-                    errorDialogTitle = "Gagal Mengimpor Font"
-                    errorDialogMessage = err.localizedMessage ?: "Gunakan file .ttf atau .otf yang valid."
+                    errorDialogTitle = context.getString(R.string.text_font_import_failed)
+                    errorDialogMessage = err.localizedMessage
+                        ?: context.getString(R.string.text_font_import_failed_message)
                 }
             )
+        }
+    }
+
+    val launchFontPicker: () -> Unit = {
+        try {
+            fontPickerLauncher.launch(
+                arrayOf(
+                    "font/*",
+                    "application/x-font-ttf",
+                    "application/x-font-otf",
+                    "application/octet-stream"
+                )
+            )
+        } catch (e: ActivityNotFoundException) {
+            Log.e(VIDEO_EDITOR_TAG, "Font picker unavailable: ${e.message}", e)
+            errorDialogTitle = context.getString(R.string.font_picker_unavailable_title)
+            errorDialogMessage = context.getString(R.string.font_picker_unavailable_message)
         }
     }
 
@@ -458,15 +681,52 @@ fun VideoEditorScreen(
             val saveStartMs = SystemClock.elapsedRealtime()
             isSaving = true
             saveProgress = 0.05f
-            saveProgressText = "Memvalidasi video..."
+            saveProgressText = context.getString(R.string.editor_progress_validating_video)
             exoPlayer?.playWhenReady = false
+            stopCustomAudioPreview()
 
             val snapshotLayers = textLayers.map { it.copyState(it.id) }
             val snapshotCrop = viewportState.computeNormalizedCropRect()
             val snapshotStart = trimStartMs
             val snapshotEnd = trimEndMs
-            val snapshotUseAudio = useAudio && meta.hasAudioTrack
-            val snapshotEmojis = selectedEmojis.ifEmpty { listOf("🙂") }.take(3)
+            val snapshotAudioMode = audioMode
+            val snapshotCustomAudio = customAudioClip
+            val snapshotEmojis = selectedEmojis.ifEmpty { listOf(DEFAULT_STICKER_EMOJI) }.take(MAX_STICKER_EMOJIS)
+
+            val audioSourceUri: Uri?
+            val audioStartMs: Long
+            val audioEndMs: Long
+            val audioSourceDurationMs: Long
+            when (snapshotAudioMode) {
+                VideoAudioMode.ORIGINAL -> if (meta.hasAudioTrack) {
+                    audioSourceUri = videoUri
+                    audioStartMs = snapshotStart
+                    audioEndMs = snapshotEnd
+                    audioSourceDurationMs = meta.durationMs
+                } else {
+                    audioSourceUri = null
+                    audioStartMs = 0L
+                    audioEndMs = 0L
+                    audioSourceDurationMs = 0L
+                }
+                VideoAudioMode.CUSTOM -> if (snapshotCustomAudio != null && snapshotCustomAudio.errorMessage == null) {
+                    audioSourceUri = snapshotCustomAudio.uri
+                    audioStartMs = snapshotCustomAudio.trimStartMs
+                    audioEndMs = snapshotCustomAudio.trimEndMs
+                    audioSourceDurationMs = snapshotCustomAudio.sourceDurationMs
+                } else {
+                    audioSourceUri = null
+                    audioStartMs = 0L
+                    audioEndMs = 0L
+                    audioSourceDurationMs = 0L
+                }
+                VideoAudioMode.NONE -> {
+                    audioSourceUri = null
+                    audioStartMs = 0L
+                    audioEndMs = 0L
+                    audioSourceDurationMs = 0L
+                }
+            }
 
             scope.launch {
                 val saveResult = executeVideoStickerSave(
@@ -477,7 +737,10 @@ fun VideoEditorScreen(
                     videoDurationMs = meta.durationMs,
                     startMs = snapshotStart,
                     endMs = snapshotEnd,
-                    useAudio = snapshotUseAudio,
+                    audioSourceUri = audioSourceUri,
+                    audioStartMs = audioStartMs,
+                    audioEndMs = audioEndMs,
+                    audioSourceDurationMs = audioSourceDurationMs,
                     crop = NativeCropRect(
                         left = snapshotCrop.left,
                         top = snapshotCrop.top,
@@ -499,9 +762,9 @@ fun VideoEditorScreen(
                     },
                     onFailure = { err ->
                         Log.e(VIDEO_EDITOR_TAG, "Video sticker save failed: ${err.message}", err)
-                        errorDialogTitle = "Gagal Menyimpan Stiker Video"
+                        errorDialogTitle = context.getString(R.string.editor_save_failed_video)
                         errorDialogMessage = err.localizedMessage
-                            ?: "Terjadi kesalahan saat memproses stiker video."
+                            ?: context.getString(R.string.editor_save_failed_generic)
                         exoPlayer?.playWhenReady = true
                     }
                 )
@@ -511,6 +774,92 @@ fun VideoEditorScreen(
 
     val activeLayer = textLayers.firstOrNull { it.id == activeLayerId }
     val hasAudioTrack = metadata?.hasAudioTrack == true
+    val maxTrimLabel = DurationValidator.formatRangeSeconds(DurationValidator.MAX_TRIM_DURATION_MS)
+
+    val textPanelLabels = TextPanelLabels(
+        headerTitle = stringResource(R.string.text_style_title),
+        editTextDesc = stringResource(R.string.text_edit),
+        cancelDesc = stringResource(R.string.cancel),
+        deleteLayerDesc = stringResource(R.string.text_delete_layer_desc),
+        doneDesc = stringResource(R.string.text_done_editing_desc),
+        tabText = stringResource(R.string.tool_text),
+        tabFont = stringResource(R.string.text_font_tab),
+        tabColor = stringResource(R.string.text_color_tab),
+        tabEffects = stringResource(R.string.text_effects_tab),
+        textFieldLabel = stringResource(R.string.tool_text),
+        textFieldPlaceholder = stringResource(R.string.text_placeholder),
+        weightFormat = stringResource(R.string.text_weight_format),
+        typefaceLabel = stringResource(R.string.text_typeface),
+        systemDefaultFont = stringResource(R.string.text_system_default),
+        importFont = stringResource(R.string.text_import_font),
+        textColorLabel = stringResource(R.string.text_color_label),
+        borderThicknessLabel = stringResource(R.string.text_outline_width),
+        borderThicknessFormat = stringResource(R.string.text_px_format),
+        borderColorLabel = stringResource(R.string.text_outline_color),
+        dropShadowTitle = stringResource(R.string.text_drop_shadow),
+        dropShadowSubtitle = stringResource(R.string.text_drop_shadow_subtitle),
+        letterSpacingLabel = stringResource(R.string.text_letter_spacing)
+    )
+
+    val audioTrimmerRangeFormat = stringResource(
+        R.string.trim_range_compact_format,
+        "%1\$s",
+        "%2\$s",
+        "%3\$s",
+        maxTrimLabel
+    )
+    val audioTrimmerLabels = AudioTrimmerLabels(
+        playDescription = stringResource(R.string.audio_preview_play),
+        pauseDescription = stringResource(R.string.audio_preview_pause),
+        replaceLabel = stringResource(R.string.replace),
+        removeLabel = stringResource(R.string.remove),
+        loadingLabel = stringResource(R.string.audio_loading_waveform),
+        rangeFormat = audioTrimmerRangeFormat,
+        mutedLabel = stringResource(R.string.audio_source_none),
+        originalLabel = stringResource(R.string.audio_source_original),
+        customLabel = stringResource(R.string.audio_source_custom),
+        shiftLeftDescription = stringResource(R.string.trim_shift_left),
+        shiftRightDescription = stringResource(R.string.trim_shift_right),
+        fallbackTrackName = stringResource(R.string.audio_attached_label)
+    )
+
+    val toolItems = listOf(
+        EditorToolItem(
+            id = EditorToolId.TRIM,
+            label = stringResource(R.string.tool_trim),
+            icon = Icons.Rounded.ContentCut,
+            badgeText = metadata?.let { DurationValidator.formatRangeSeconds(trimEndMs - trimStartMs) },
+            enabled = metadata != null && !isSaving
+        ),
+        EditorToolItem(
+            id = EditorToolId.TEXT,
+            label = stringResource(R.string.tool_text),
+            icon = Icons.Rounded.TextFields,
+            badgeText = textLayers.size.takeIf { it > 0 }?.toString(),
+            hasActiveIndicator = textLayers.isNotEmpty(),
+            enabled = metadata != null && !isSaving
+        ),
+        EditorToolItem(
+            id = EditorToolId.AUDIO,
+            label = stringResource(R.string.tool_audio),
+            icon = when (audioMode) {
+                VideoAudioMode.ORIGINAL -> Icons.AutoMirrored.Rounded.VolumeUp
+                VideoAudioMode.NONE -> Icons.AutoMirrored.Rounded.VolumeOff
+                VideoAudioMode.CUSTOM -> Icons.Rounded.MusicNote
+            },
+            hasActiveIndicator = (audioMode == VideoAudioMode.ORIGINAL && hasAudioTrack) ||
+                (audioMode == VideoAudioMode.CUSTOM && customAudioClip != null),
+            enabled = metadata != null && !isSaving
+        ),
+        EditorToolItem(
+            id = EditorToolId.EMOJI,
+            label = stringResource(R.string.tool_emoji),
+            icon = Icons.Rounded.EmojiEmotions,
+            badgeText = selectedEmojis.firstOrNull(),
+            hasActiveIndicator = selectedEmojis.isNotEmpty(),
+            enabled = !isSaving
+        )
+    )
 
     Scaffold(
         containerColor = Color.Black,
@@ -525,47 +874,63 @@ fun VideoEditorScreen(
                 ),
                 navigationIcon = {
                     IconButton(onClick = onCancel, enabled = !isSaving) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Tutup")
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = stringResource(R.string.editor_close_desc)
+                        )
                     }
                 },
                 title = {
                     Text(
-                        text = "Video Sticker",
+                        text = stringResource(R.string.editor_video_title),
+                        style = MaterialTheme.typography.titleMedium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         fontWeight = FontWeight.Bold
                     )
                 },
                 actions = {
-                    // Clean Top App Bar audio toggle — NEVER floating over the 1:1 preview!
+                    val isAudioActive = (audioMode == VideoAudioMode.ORIGINAL && hasAudioTrack) ||
+                        (audioMode == VideoAudioMode.CUSTOM && customAudioClip != null)
                     IconButton(
                         onClick = {
-                            if (!hasAudioTrack) {
-                                scope.launch {
-                                    snackbarHostState.showSnackbar("Video ini tidak memiliki track audio.")
+                            when (audioMode) {
+                                VideoAudioMode.ORIGINAL -> audioMode = VideoAudioMode.NONE
+                                VideoAudioMode.CUSTOM -> {
+                                    stopCustomAudioPreview()
+                                    audioMode = VideoAudioMode.NONE
                                 }
-                            } else {
-                                useAudio = !useAudio
+                                VideoAudioMode.NONE -> when {
+                                    hasAudioTrack -> audioMode = VideoAudioMode.ORIGINAL
+                                    customAudioClip != null -> audioMode = VideoAudioMode.CUSTOM
+                                    else -> scope.launch {
+                                        snackbarHostState.showSnackbar(
+                                            context.getString(R.string.audio_no_track_video)
+                                        )
+                                    }
+                                }
                             }
                         },
                         enabled = !isSaving && metadata != null
                     ) {
                         val iconTint = when {
-                            !hasAudioTrack -> Color.White.copy(alpha = 0.35f)
-                            useAudio -> MaterialTheme.colorScheme.primary
+                            isAudioActive -> MaterialTheme.colorScheme.primary
+                            !hasAudioTrack && customAudioClip == null -> Color.White.copy(alpha = 0.35f)
                             else -> Color.White.copy(alpha = 0.72f)
                         }
                         Icon(
-                            imageVector = if (useAudio && hasAudioTrack) {
-                                Icons.AutoMirrored.Rounded.VolumeUp
-                            } else {
-                                Icons.AutoMirrored.Rounded.VolumeOff
+                            imageVector = when (audioMode) {
+                                VideoAudioMode.CUSTOM -> Icons.Rounded.MusicNote
+                                VideoAudioMode.ORIGINAL -> if (hasAudioTrack) {
+                                    Icons.AutoMirrored.Rounded.VolumeUp
+                                } else {
+                                    Icons.AutoMirrored.Rounded.VolumeOff
+                                }
+                                VideoAudioMode.NONE -> Icons.AutoMirrored.Rounded.VolumeOff
                             },
-                            contentDescription = if (useAudio && hasAudioTrack) {
-                                "Gunakan Audio"
-                            } else {
-                                "Tanpa Audio"
-                            },
+                            contentDescription = stringResource(
+                                if (isAudioActive) R.string.audio_status_on else R.string.audio_source_none
+                            ),
                             tint = iconTint
                         )
                     }
@@ -574,7 +939,10 @@ fun VideoEditorScreen(
                         onClick = performSave,
                         enabled = !isSaving && metadata != null && !isLoadingMetadata,
                         shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.padding(end = 4.dp)
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                        modifier = Modifier
+                            .padding(end = 4.dp)
+                            .defaultMinSize(minWidth = 56.dp, minHeight = 36.dp)
                     ) {
                         if (isSaving) {
                             CircularProgressIndicator(
@@ -584,32 +952,31 @@ fun VideoEditorScreen(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                         }
-                        Text("Save", fontWeight = FontWeight.SemiBold)
+                        Text(
+                            text = stringResource(R.string.save),
+                            fontWeight = FontWeight.SemiBold
+                        )
                     }
 
                     Box {
                         IconButton(onClick = { showOverflowMenu = true }, enabled = !isSaving) {
-                            Icon(Icons.Rounded.MoreVert, contentDescription = "Menu lainnya")
+                            Icon(
+                                imageVector = Icons.Rounded.MoreVert,
+                                contentDescription = stringResource(R.string.more_options)
+                            )
                         }
                         DropdownMenu(
                             expanded = showOverflowMenu,
                             onDismissRequest = { showOverflowMenu = false }
                         ) {
                             DropdownMenuItem(
-                                text = { Text("Import Font (.ttf / .otf)") },
+                                text = { Text(stringResource(R.string.custom_fonts_import_button)) },
                                 leadingIcon = {
                                     Icon(Icons.Rounded.FontDownload, contentDescription = null)
                                 },
                                 onClick = {
                                     showOverflowMenu = false
-                                    fontPickerLauncher.launch(
-                                        arrayOf(
-                                            "font/*",
-                                            "application/x-font-ttf",
-                                            "application/x-font-otf",
-                                            "application/octet-stream"
-                                        )
-                                    )
+                                    launchFontPicker()
                                 }
                             )
                         }
@@ -618,20 +985,29 @@ fun VideoEditorScreen(
             )
         }
     ) { padding ->
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
                 .background(Color.Black)
         ) {
+            val previewMaxHeight = maxWidth
+            val showToolsDock = activeLayer == null || isDraggingText
+
             Column(
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        if (showToolsDock) MaterialTheme.colorScheme.surfaceContainerLow else Color.Black
+                    )
             ) {
-                // 1. Shared uncropped 1:1 viewport preview + WYSIWYG text overlay + Drag to delete
+                // 1. Shared uncropped 1:1 viewport preview anchored tightly at the top (shrinks cleanly when dock is tall)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(1f),
+                        .weight(1f, fill = false)
+                        .heightIn(max = previewMaxHeight)
+                        .background(Color.Black),
                     contentAlignment = Alignment.Center
                 ) {
                     if (metadata != null && exoPlayer != null) {
@@ -646,6 +1022,8 @@ fun VideoEditorScreen(
                             },
                             onDraggingTextChanged = { isDraggingText = it },
                             deleteZoneBottomPadding = 16.dp,
+                            dragToDeleteLabel = stringResource(R.string.text_drag_to_delete),
+                            releaseToDeleteLabel = stringResource(R.string.text_release_to_delete),
                             modifier = Modifier.fillMaxSize()
                         ) { mediaModifier ->
                             AndroidView(
@@ -675,396 +1053,303 @@ fun VideoEditorScreen(
                             )
                         }
                     } else if (isLoadingMetadata) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
                         ) {
-                            CircularProgressIndicator()
-                            Text(
-                                text = "Memuat video...",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = Color.White.copy(alpha = 0.8f)
-                            )
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                CircularProgressIndicator()
+                                Text(
+                                    text = stringResource(R.string.video_loading),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = Color.White.copy(alpha = 0.8f)
+                                )
+                            }
                         }
                     } else {
-                        Text(
-                            text = "Video tidak tersedia",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = Color.White.copy(alpha = 0.7f)
-                        )
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = stringResource(R.string.video_unavailable),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Color.White.copy(alpha = 0.7f)
+                            )
+                        }
                     }
                 }
 
-                // 2. Integrated Filmstrip Video Trimmer (compact <=60s strip; windowed 30s + overview scrubber for >60s up to 30m)
-                metadata?.let { meta ->
-                    val jumpViewportTo: (Long, Long, Long, Boolean) -> Pair<Long, Long> =
-                        { candidateWinStart, baseTrimStart, baseTrimEnd, centerIfDisjoint ->
-                            val newWinStart = candidateWinStart.coerceIn(0L, maxWindowStartMs)
-                            val newWinEnd = (newWinStart + visibleWindowDurationMs).coerceAtMost(meta.durationMs)
-                            windowStartMs = newWinStart
-
-                            val minDur = min(DurationValidator.MIN_TRIM_DURATION_MS, meta.durationMs)
-                            val maxDur = min(DurationValidator.MAX_TRIM_DURATION_MS, meta.durationMs)
-                            val trimDur = (baseTrimEnd - baseTrimStart).coerceIn(minDur, maxDur)
-
-                            val nextStart: Long
-                            val nextEnd: Long
-                            when {
-                                baseTrimStart >= newWinStart && baseTrimEnd <= newWinEnd -> {
-                                    nextStart = baseTrimStart
-                                    nextEnd = baseTrimEnd
-                                }
-                                centerIfDisjoint && (baseTrimEnd <= newWinStart || baseTrimStart >= newWinEnd) -> {
-                                    val centered = newWinStart + ((visibleWindowDurationMs - trimDur) / 2L)
-                                    nextStart = centered.coerceIn(
-                                        newWinStart,
-                                        (newWinEnd - trimDur).coerceAtLeast(newWinStart)
-                                    )
-                                    nextEnd = (nextStart + trimDur).coerceAtMost(newWinEnd)
-                                }
-                                else -> {
-                                    val maxStartInWin = (newWinEnd - trimDur).coerceAtLeast(newWinStart)
-                                    nextStart = baseTrimStart.coerceIn(newWinStart, maxStartInWin)
-                                    nextEnd = (nextStart + trimDur).coerceAtMost(newWinEnd)
-                                }
-                            }
-                            trimStartMs = nextStart
-                            trimEndMs = nextEnd
-                            nextStart to nextEnd
+                // 2. Modular EditorToolsDock anchored directly beneath the 1:1 preview (extra space stays below dock)
+                if (showToolsDock) {
+                    Spacer(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(8.dp)
+                            .background(Color.Black)
+                    )
+                    EditorToolsDock(
+                        tools = toolItems,
+                        activeTool = activeTool,
+                        onSelectTool = { tool ->
+                            activeTool = if (activeTool == tool) null else tool
                         }
-
-                    Surface(
-                        color = Color(0xFF141418),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 10.dp, bottom = 8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            val startLabel = DurationValidator.formatTimestamp(trimStartMs)
-                            val endLabel = DurationValidator.formatTimestamp(trimEndMs)
-                            val durLabel = DurationValidator.formatRangeSeconds(trimEndMs - trimStartMs)
-                            val audioStatusText = when {
-                                !meta.hasAudioTrack -> "No Audio"
-                                useAudio -> "Audio ON"
-                                else -> "Muted"
-                            }
-                            val audioStatusColor = if (useAudio && meta.hasAudioTrack) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                Color.White.copy(alpha = 0.55f)
-                            }
-
-                            if (isLongVideo) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 24.dp),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = "Trim: $startLabel – $endLabel",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = Color.White,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        Text(
-                                            text = audioStatusText,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = audioStatusColor,
-                                            fontWeight = FontWeight.Medium,
-                                            modifier = Modifier.padding(start = 8.dp)
-                                        )
-                                    }
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = "Range: $durLabel / 10.0s max",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = Color.White.copy(alpha = 0.72f),
-                                            maxLines = 1
-                                        )
-                                        val winEndMs = (clampedWindowStartMs + visibleWindowDurationMs)
-                                            .coerceAtMost(meta.durationMs)
-                                        Text(
-                                            text = "${formatOverviewClock(clampedWindowStartMs)} – ${formatOverviewClock(winEndMs)}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = Color.White.copy(alpha = 0.55f),
-                                            maxLines = 1
-                                        )
-                                    }
-                                }
-                            } else {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 24.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "Trim: $startLabel – $endLabel ($durLabel / maks 10s)",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = Color.White,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    Text(
-                                        text = audioStatusText,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = audioStatusColor,
-                                        fontWeight = FontWeight.Medium,
-                                        modifier = Modifier.padding(start = 8.dp)
-                                    )
-                                }
-                            }
-
-                            IntegratedFilmstripTrimmer(
-                                videoDurationMs = meta.durationMs,
-                                windowStartMs = clampedWindowStartMs,
-                                windowDurationMs = visibleWindowDurationMs,
-                                trimStartMs = trimStartMs,
-                                trimEndMs = trimEndMs,
-                                playheadProvider = { currentPlayheadMs },
-                                thumbnails = thumbnails,
-                                enabled = !isSaving,
-                                onDragStart = onTrimGestureStart,
-                                onRangeChanged = { newStart, newEnd, scrubTargetMs ->
-                                    trimStartMs = newStart
-                                    trimEndMs = newEnd
-                                    if (scrubTargetMs != null) {
-                                        onTrimSeekPreview(scrubTargetMs)
-                                    }
-                                },
-                                onDragEnd = onTrimGestureCommit,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 24.dp)
-                                    .height(64.dp)
-                                    .systemGestureExclusion()
-                            )
-
-                            if (isLongVideo) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 14.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
-                                ) {
-                                    IconButton(
-                                        onClick = {
-                                            val (nextStart, nextEnd) = jumpViewportTo(
-                                                clampedWindowStartMs - LONG_VIDEO_NUDGE_STEP_MS,
-                                                trimStartMs,
-                                                trimEndMs,
-                                                false
-                                            )
-                                            onTrimGestureCommit(nextStart, nextEnd)
-                                        },
-                                        enabled = !isSaving && clampedWindowStartMs > 0L,
-                                        modifier = Modifier.size(32.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                            contentDescription = "Geser 15 detik mundur",
-                                            tint = if (clampedWindowStartMs > 0L) {
-                                                Color.White.copy(alpha = 0.85f)
-                                            } else {
-                                                Color.White.copy(alpha = 0.25f)
-                                            },
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    }
-
-                                    Text(
-                                        text = "00:00",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = Color.White.copy(alpha = 0.55f),
-                                        fontSize = 10.sp
-                                    )
-
-                                    OverviewJumpScrubber(
-                                        videoDurationMs = meta.durationMs,
-                                        windowStartMs = clampedWindowStartMs,
-                                        windowDurationMs = visibleWindowDurationMs,
+                    ) { tool ->
+                        when (tool) {
+                            EditorToolId.TRIM -> {
+                                val meta = metadata
+                                if (meta != null) {
+                                    TrimToolWorkspace(
+                                        meta = meta,
+                                        isLongVideo = isLongVideo,
+                                        clampedWindowStartMs = clampedWindowStartMs,
+                                        visibleWindowDurationMs = visibleWindowDurationMs,
+                                        maxWindowStartMs = maxWindowStartMs,
                                         trimStartMs = trimStartMs,
                                         trimEndMs = trimEndMs,
                                         playheadProvider = { currentPlayheadMs },
+                                        thumbnails = thumbnails,
+                                        audioMode = audioMode,
+                                        hasCustomAudio = customAudioClip != null,
+                                        maxTrimLabel = maxTrimLabel,
                                         enabled = !isSaving,
-                                        onScrubStart = onTrimGestureStart,
-                                        onViewportJump = { newWinStart, baseStart, baseEnd, scrubMs ->
-                                            val (nextStart, nextEnd) = jumpViewportTo(
-                                                newWinStart,
-                                                baseStart,
-                                                baseEnd,
-                                                true
-                                            )
-                                            if (scrubMs != null) {
-                                                onTrimSeekPreview(nextStart)
+                                        onTrimGestureStart = onTrimGestureStart,
+                                        onRangeChanged = { newStart, newEnd, scrubTargetMs ->
+                                            trimStartMs = newStart
+                                            trimEndMs = newEnd
+                                            if (scrubTargetMs != null) {
+                                                onTrimSeekPreview(scrubTargetMs)
                                             }
+                                        },
+                                        onTrimGestureCommit = onTrimGestureCommit,
+                                        onWindowJump = { candidateWinStart, baseStart, baseEnd, centerIfDisjoint ->
+                                            val newWinStart = candidateWinStart.coerceIn(0L, maxWindowStartMs)
+                                            val newWinEnd = (newWinStart + visibleWindowDurationMs)
+                                                .coerceAtMost(meta.durationMs)
+                                            windowStartMs = newWinStart
+
+                                            val minDur = min(DurationValidator.MIN_TRIM_DURATION_MS, meta.durationMs)
+                                            val maxDur = min(DurationValidator.MAX_TRIM_DURATION_MS, meta.durationMs)
+                                            val trimDur = (baseEnd - baseStart).coerceIn(minDur, maxDur)
+
+                                            val nextStart: Long
+                                            val nextEnd: Long
+                                            when {
+                                                baseStart >= newWinStart && baseEnd <= newWinEnd -> {
+                                                    nextStart = baseStart
+                                                    nextEnd = baseEnd
+                                                }
+                                                centerIfDisjoint &&
+                                                    (baseEnd <= newWinStart || baseStart >= newWinEnd) -> {
+                                                    val centered = newWinStart +
+                                                        ((visibleWindowDurationMs - trimDur) / 2L)
+                                                    nextStart = centered.coerceIn(
+                                                        newWinStart,
+                                                        (newWinEnd - trimDur).coerceAtLeast(newWinStart)
+                                                    )
+                                                    nextEnd = (nextStart + trimDur).coerceAtMost(newWinEnd)
+                                                }
+                                                else -> {
+                                                    val maxStartInWin = (newWinEnd - trimDur)
+                                                        .coerceAtLeast(newWinStart)
+                                                    nextStart = baseStart.coerceIn(newWinStart, maxStartInWin)
+                                                    nextEnd = (nextStart + trimDur).coerceAtMost(newWinEnd)
+                                                }
+                                            }
+                                            trimStartMs = nextStart
+                                            trimEndMs = nextEnd
                                             nextStart to nextEnd
                                         },
-                                        onScrubEnd = onTrimGestureCommit,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(28.dp)
-                                            .padding(horizontal = 6.dp)
-                                            .systemGestureExclusion()
+                                        onSeekPreview = onTrimSeekPreview
                                     )
-
-                                    Text(
-                                        text = formatOverviewClock(meta.durationMs),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = Color.White.copy(alpha = 0.55f),
-                                        fontSize = 10.sp
-                                    )
-
-                                    IconButton(
-                                        onClick = {
-                                            val (nextStart, nextEnd) = jumpViewportTo(
-                                                clampedWindowStartMs + LONG_VIDEO_NUDGE_STEP_MS,
-                                                trimStartMs,
-                                                trimEndMs,
-                                                false
-                                            )
-                                            onTrimGestureCommit(nextStart, nextEnd)
-                                        },
-                                        enabled = !isSaving && clampedWindowStartMs < maxWindowStartMs,
-                                        modifier = Modifier.size(32.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                                            contentDescription = "Geser 15 detik maju",
-                                            tint = if (clampedWindowStartMs < maxWindowStartMs) {
-                                                Color.White.copy(alpha = 0.85f)
-                                            } else {
-                                                Color.White.copy(alpha = 0.25f)
-                                            },
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    }
                                 }
                             }
-                        }
-                    }
-                }
 
-                // 3. Bottom contextual bar (collapses cleanly when TextCustomizationPanel is open)
-                if (activeLayer == null || isDraggingText) {
-                    Surface(
-                        color = Color(0xFF101014),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .navigationBarsPadding()
-                                .padding(horizontal = 16.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            FilledTonalButton(
-                                onClick = {
-                                    val newLayer = TextLayerState(
-                                        text = "Teks",
-                                        x = 0.5f,
-                                        y = (0.5f + (textLayers.size % 3 - 1) * 0.14f)
-                                            .coerceIn(TextLayerState.MIN_POS, TextLayerState.MAX_POS),
-                                        fillColor = Color.White,
-                                        outlineColor = Color.Black,
-                                        strokeWidth512 = 6f
-                                    )
-                                    textLayers.add(newLayer)
-                                    activeLayerId = newLayer.id
-                                },
-                                enabled = !isSaving && metadata != null,
-                                shape = RoundedCornerShape(12.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Add,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
+                            EditorToolId.TEXT -> {
+                                TextToolWorkspace(
+                                    textLayers = textLayers,
+                                    enabled = !isSaving && metadata != null,
+                                    onAddText = {
+                                        val newLayer = TextLayerState(
+                                            text = context.getString(R.string.tool_text),
+                                            x = 0.5f,
+                                            y = (0.5f + (textLayers.size % 3 - 1) * 0.14f)
+                                                .coerceIn(TextLayerState.MIN_POS, TextLayerState.MAX_POS),
+                                            fillColor = Color.White,
+                                            outlineColor = Color.Black,
+                                            strokeWidth512 = 6f
+                                        )
+                                        textLayers.add(newLayer)
+                                        activeLayerId = newLayer.id
+                                    },
+                                    onSelectLayer = { activeLayerId = it }
                                 )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Teks", fontWeight = FontWeight.SemiBold)
                             }
 
-                            AssistChip(
-                                onClick = { showEmojiDialog = true },
-                                enabled = !isSaving,
-                                label = {
-                                    Text(
-                                        text = selectedEmojis.joinToString(" "),
-                                        fontSize = 16.sp
-                                    )
-                                },
-                                shape = RoundedCornerShape(10.dp)
-                            )
-
-                            if (textLayers.isNotEmpty()) {
-                                Spacer(modifier = Modifier.weight(1f))
-                                FilterChip(
-                                    selected = false,
-                                    onClick = { activeLayerId = textLayers.lastOrNull()?.id },
-                                    label = { Text("${textLayers.size}") },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Rounded.TextFields,
-                                            contentDescription = "Edit text layers",
-                                            modifier = Modifier.size(16.dp)
+                            EditorToolId.AUDIO -> {
+                                AudioToolWorkspace(
+                                    audioMode = audioMode,
+                                    hasVideoAudioTrack = hasAudioTrack,
+                                    customAudioClip = customAudioClip,
+                                    customAudioWindowStartMs = clampedAudioWindowStartMs,
+                                    customAudioWindowDurationMs = if (isLongAudio) {
+                                        LONG_VIDEO_WINDOW_MS
+                                    } else {
+                                        customAudioDurationMs
+                                    },
+                                    playheadProvider = { customAudioPlayheadMs },
+                                    isPlaying = isCustomAudioPlaying,
+                                    enabled = !isSaving,
+                                    labels = audioTrimmerLabels,
+                                    onSelectMode = { nextMode ->
+                                        when (nextMode) {
+                                            VideoAudioMode.ORIGINAL -> if (hasAudioTrack) {
+                                                stopCustomAudioPreview()
+                                                audioMode = VideoAudioMode.ORIGINAL
+                                            } else {
+                                                scope.launch {
+                                                    snackbarHostState.showSnackbar(
+                                                        context.getString(R.string.audio_no_track_video)
+                                                    )
+                                                }
+                                            }
+                                            VideoAudioMode.NONE -> {
+                                                stopCustomAudioPreview()
+                                                audioMode = VideoAudioMode.NONE
+                                            }
+                                            VideoAudioMode.CUSTOM -> {
+                                                audioMode = VideoAudioMode.CUSTOM
+                                            }
+                                        }
+                                    },
+                                    onPickAudio = {
+                                        stopCustomAudioPreview()
+                                        launchAudioPicker()
+                                    },
+                                    onTogglePlay = {
+                                        val clip = customAudioClip ?: return@AudioToolWorkspace
+                                        if (clip.isLoading || clip.errorMessage != null) return@AudioToolWorkspace
+                                        customAudioPlayer.togglePlayUri(
+                                            context = context,
+                                            uri = clip.uri,
+                                            startMs = clip.trimStartMs,
+                                            endMs = clip.trimEndMs,
+                                            onStateChanged = { playing ->
+                                                isCustomAudioPlaying = playing
+                                                if (!playing) {
+                                                    customAudioPlayheadMs = clip.trimStartMs
+                                                }
+                                            }
                                         )
                                     },
-                                    shape = RoundedCornerShape(10.dp)
+                                    onDragStart = {
+                                        isCustomAudioDragging = true
+                                        stopCustomAudioPreview()
+                                    },
+                                    onRangeChanged = { newStart, newEnd ->
+                                        val clip = customAudioClip ?: return@AudioToolWorkspace
+                                        customAudioClip = clip.copy(trimStartMs = newStart, trimEndMs = newEnd)
+                                        customAudioPlayheadMs = newStart
+                                    },
+                                    onDragEnd = { finalStart, _ ->
+                                        isCustomAudioDragging = false
+                                        customAudioPlayheadMs = finalStart
+                                    },
+                                    onWindowJump = { candidateWinStart ->
+                                        val clip = customAudioClip ?: return@AudioToolWorkspace
+                                        stopCustomAudioPreview()
+                                        val winDur = if (clip.sourceDurationMs > SHORT_VIDEO_THRESHOLD_MS) {
+                                            LONG_VIDEO_WINDOW_MS
+                                        } else {
+                                            clip.sourceDurationMs
+                                        }
+                                        val maxStart = (clip.sourceDurationMs - winDur).coerceAtLeast(0L)
+                                        val newWinStart = candidateWinStart.coerceIn(0L, maxStart)
+                                        val newWinEnd = (newWinStart + winDur).coerceAtMost(clip.sourceDurationMs)
+                                        customAudioWindowStartMs = newWinStart
+
+                                        val minDur = min(
+                                            DurationValidator.MIN_TRIM_DURATION_MS,
+                                            clip.sourceDurationMs
+                                        )
+                                        val maxDur = min(
+                                            DurationValidator.MAX_TRIM_DURATION_MS,
+                                            clip.sourceDurationMs
+                                        )
+                                        val trimDur = (clip.trimEndMs - clip.trimStartMs).coerceIn(minDur, maxDur)
+                                        val nextStart: Long
+                                        val nextEnd: Long
+                                        if (clip.trimStartMs >= newWinStart && clip.trimEndMs <= newWinEnd) {
+                                            nextStart = clip.trimStartMs
+                                            nextEnd = clip.trimEndMs
+                                        } else {
+                                            val centered = newWinStart + ((winDur - trimDur) / 2L)
+                                            nextStart = centered.coerceIn(
+                                                newWinStart,
+                                                (newWinEnd - trimDur).coerceAtLeast(newWinStart)
+                                            )
+                                            nextEnd = (nextStart + trimDur).coerceAtMost(newWinEnd)
+                                        }
+                                        customAudioClip = clip.copy(trimStartMs = nextStart, trimEndMs = nextEnd)
+                                        customAudioPlayheadMs = nextStart
+                                    },
+                                    onRemoveAudio = {
+                                        stopCustomAudioPreview()
+                                        customAudioClip = null
+                                        customAudioWindowStartMs = 0L
+                                        customAudioPlayheadMs = 0L
+                                        audioMode = if (hasAudioTrack) {
+                                            VideoAudioMode.ORIGINAL
+                                        } else {
+                                            VideoAudioMode.NONE
+                                        }
+                                    }
                                 )
                             }
+
+                            EditorToolId.EMOJI -> {
+                                EmojiToolWorkspace(
+                                    selectedEmojis = selectedEmojis,
+                                    enabled = !isSaving,
+                                    onToggleEmoji = { emoji ->
+                                        selectedEmojis = when {
+                                            emoji in selectedEmojis && selectedEmojis.size > 1 ->
+                                                selectedEmojis - emoji
+                                            emoji !in selectedEmojis && selectedEmojis.size < MAX_STICKER_EMOJIS ->
+                                                selectedEmojis + emoji
+                                            else -> selectedEmojis
+                                        }
+                                    },
+                                    onOpenCustomDialog = { showEmojiDialog = true }
+                                )
+                            }
+
+                            null -> Unit
                         }
                     }
                 }
             }
 
-            // 4. TextCustomizationPanel — auto-collapses while dragging text so Drag to delete never collides!
+            // 3. TextCustomizationPanel — NO .navigationBarsPadding() / .imePadding() inside Scaffold padding!
             TextCustomizationPanel(
                 visible = activeLayer != null && !isSaving,
                 textLayer = activeLayer,
                 isDraggingText = isDraggingText,
                 availableFonts = availableFonts,
-                onImportFontClick = {
-                    fontPickerLauncher.launch(
-                        arrayOf(
-                            "font/*",
-                            "application/x-font-ttf",
-                            "application/x-font-otf",
-                            "application/octet-stream"
-                        )
-                    )
-                },
+                onImportFontClick = launchFontPicker,
                 onDeleteLayer = { layer ->
                     textLayers.removeAll { it.id == layer.id }
                     if (activeLayerId == layer.id) activeLayerId = null
                 },
                 onDismiss = { activeLayerId = null },
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
+                labels = textPanelLabels,
+                modifier = Modifier.align(Alignment.BottomCenter)
             )
 
-            // 5. Saving progress overlay
+            // 4. Saving progress overlay
             if (isSaving) {
                 Box(
                     modifier = Modifier
@@ -1087,7 +1372,7 @@ fun VideoEditorScreen(
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Text(
-                                text = "Menyimpan Stiker Video",
+                                text = stringResource(R.string.editor_saving_video),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold
                             )
@@ -1107,26 +1392,37 @@ fun VideoEditorScreen(
         }
     }
 
-    // Defensive >30m AlertDialog — exact required copy & actions
+    // Defensive >30m AlertDialog
     if (showDurationLimitDialog) {
         AlertDialog(
             onDismissRequest = onCancel,
-            title = { Text("Perhatian", fontWeight = FontWeight.Bold) },
+            shape = RoundedCornerShape(16.dp),
+            title = {
+                Text(
+                    text = stringResource(R.string.video_duration_exceeded_title),
+                    fontWeight = FontWeight.Bold
+                )
+            },
             text = { Text(stringResource(R.string.video_max_duration)) },
             confirmButton = {
-                Button(onClick = {
-                    showDurationLimitDialog = false
-                    onPickAnotherVideo()
-                }) {
-                    Text(stringResource(R.string.pick_another_video))
+                Button(
+                    onClick = {
+                        showDurationLimitDialog = false
+                        onPickAnotherVideo()
+                    },
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text(stringResource(R.string.editor_pick_another_video))
                 }
             },
             dismissButton = {
-                TextButton(onClick = {
-                    showDurationLimitDialog = false
-                    onCancel()
-                }) {
-                    Text("Tutup")
+                TextButton(
+                    onClick = {
+                        showDurationLimitDialog = false
+                        onCancel()
+                    }
+                ) {
+                    Text(stringResource(R.string.close))
                 }
             }
         )
@@ -1136,57 +1432,653 @@ fun VideoEditorScreen(
     if (metadataError != null) {
         AlertDialog(
             onDismissRequest = onCancel,
-            title = { Text("Video Tidak Dapat Dibuka", fontWeight = FontWeight.Bold) },
+            shape = RoundedCornerShape(16.dp),
+            title = {
+                Text(
+                    text = stringResource(R.string.video_unreadable_title),
+                    fontWeight = FontWeight.Bold
+                )
+            },
             text = { Text(metadataError.orEmpty()) },
             confirmButton = {
-                Button(onClick = {
-                    metadataError = null
-                    onPickAnotherVideo()
-                }) {
-                    Text("Pilih Video Lain")
+                Button(
+                    onClick = {
+                        metadataError = null
+                        onPickAnotherVideo()
+                    },
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text(stringResource(R.string.editor_pick_another_video))
                 }
             },
             dismissButton = {
-                TextButton(onClick = {
-                    metadataError = null
-                    onCancel()
-                }) {
-                    Text("Tutup")
+                TextButton(
+                    onClick = {
+                        metadataError = null
+                        onCancel()
+                    }
+                ) {
+                    Text(stringResource(R.string.close))
                 }
             }
         )
     }
 
-    // Generic save/font error dialog (never silent!)
+    // Generic audio / save / font validation AlertDialog
     if (errorDialogTitle != null && errorDialogMessage != null) {
         AlertDialog(
             onDismissRequest = {
                 errorDialogTitle = null
                 errorDialogMessage = null
             },
+            shape = RoundedCornerShape(16.dp),
             title = { Text(errorDialogTitle.orEmpty(), fontWeight = FontWeight.Bold) },
             text = { Text(errorDialogMessage.orEmpty()) },
             confirmButton = {
-                Button(onClick = {
-                    errorDialogTitle = null
-                    errorDialogMessage = null
-                }) {
-                    Text("OK")
+                Button(
+                    onClick = {
+                        errorDialogTitle = null
+                        errorDialogMessage = null
+                    },
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text(stringResource(R.string.ok))
                 }
             }
         )
     }
 
-    // Compact emoji picker dialog (1..3 emojis for WhatsApp sticker metadata)
+    // Full emoji picker dialog (supports custom Unicode emoji input)
     if (showEmojiDialog) {
         StickerEmojiPickerDialog(
             initialSelected = selectedEmojis,
             onDismiss = { showEmojiDialog = false },
             onConfirm = { picked ->
-                selectedEmojis = picked.ifEmpty { listOf("🙂") }.take(3)
+                selectedEmojis = picked.ifEmpty { listOf(DEFAULT_STICKER_EMOJI) }.take(MAX_STICKER_EMOJIS)
                 showEmojiDialog = false
             }
         )
+    }
+}
+
+@Composable
+private fun TrimToolWorkspace(
+    meta: VideoMetadata,
+    isLongVideo: Boolean,
+    clampedWindowStartMs: Long,
+    visibleWindowDurationMs: Long,
+    maxWindowStartMs: Long,
+    trimStartMs: Long,
+    trimEndMs: Long,
+    playheadProvider: () -> Long,
+    thumbnails: List<Bitmap>,
+    audioMode: VideoAudioMode,
+    hasCustomAudio: Boolean,
+    maxTrimLabel: String,
+    enabled: Boolean,
+    onTrimGestureStart: () -> Unit,
+    onRangeChanged: (Long, Long, Long?) -> Unit,
+    onTrimGestureCommit: (Long, Long) -> Unit,
+    onWindowJump: (Long, Long, Long, Boolean) -> Pair<Long, Long>,
+    onSeekPreview: (Long) -> Unit
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val minMinuteThreshold = if (isLongVideo) 0L else SHORT_VIDEO_THRESHOLD_MS
+    val startLabel = DurationValidator.formatTimestamp(trimStartMs, minMinuteThreshold)
+    val endLabel = DurationValidator.formatTimestamp(trimEndMs, minMinuteThreshold)
+    val durLabel = DurationValidator.formatRangeSeconds(trimEndMs - trimStartMs)
+    val isAudioActive = (audioMode == VideoAudioMode.ORIGINAL && meta.hasAudioTrack) ||
+        (audioMode == VideoAudioMode.CUSTOM && hasCustomAudio)
+    val audioStatusText = when (audioMode) {
+        VideoAudioMode.CUSTOM -> stringResource(
+            if (hasCustomAudio) R.string.audio_source_custom else R.string.audio_source_none
+        )
+        VideoAudioMode.ORIGINAL -> stringResource(
+            if (meta.hasAudioTrack) R.string.audio_status_on else R.string.audio_source_none
+        )
+        VideoAudioMode.NONE -> stringResource(R.string.audio_source_none)
+    }
+    val audioStatusColor = if (isAudioActive) colorScheme.primary else colorScheme.onSurfaceVariant
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 10.dp, bottom = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        if (isLongVideo) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = stringResource(R.string.trim_range_format, startLabel, endLabel),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = audioStatusText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = audioStatusColor,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(start = 8.dp)
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = stringResource(R.string.trim_window_format, durLabel, maxTrimLabel),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                    val winEndMs = (clampedWindowStartMs + visibleWindowDurationMs).coerceAtMost(meta.durationMs)
+                    Text(
+                        text = "${formatOverviewClock(clampedWindowStartMs)} – ${formatOverviewClock(winEndMs)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                }
+            }
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = stringResource(
+                        R.string.trim_range_compact_format,
+                        startLabel,
+                        endLabel,
+                        durLabel,
+                        maxTrimLabel
+                    ),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = audioStatusText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = audioStatusColor,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.padding(start = 8.dp)
+                )
+            }
+        }
+
+        IntegratedFilmstripTrimmer(
+            videoDurationMs = meta.durationMs,
+            windowStartMs = clampedWindowStartMs,
+            windowDurationMs = visibleWindowDurationMs,
+            trimStartMs = trimStartMs,
+            trimEndMs = trimEndMs,
+            playheadProvider = playheadProvider,
+            thumbnails = thumbnails,
+            enabled = enabled,
+            onDragStart = onTrimGestureStart,
+            onRangeChanged = onRangeChanged,
+            onDragEnd = onTrimGestureCommit,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp)
+                .height(64.dp)
+                .systemGestureExclusion()
+        )
+
+        if (isLongVideo) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                val canShiftLeft = enabled && clampedWindowStartMs > 0L
+                val canShiftRight = enabled && clampedWindowStartMs < maxWindowStartMs
+                IconButton(
+                    onClick = {
+                        val (nextStart, nextEnd) = onWindowJump(
+                            clampedWindowStartMs - LONG_VIDEO_NUDGE_STEP_MS,
+                            trimStartMs,
+                            trimEndMs,
+                            false
+                        )
+                        onTrimGestureCommit(nextStart, nextEnd)
+                    },
+                    enabled = canShiftLeft,
+                    modifier = Modifier.size(32.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = stringResource(R.string.trim_shift_left),
+                        tint = if (canShiftLeft) {
+                            colorScheme.onSurface
+                        } else {
+                            colorScheme.onSurface.copy(alpha = 0.3f)
+                        },
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+
+                Text(
+                    text = "00:00",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colorScheme.onSurfaceVariant,
+                    fontSize = 10.sp
+                )
+
+                OverviewJumpScrubber(
+                    videoDurationMs = meta.durationMs,
+                    windowStartMs = clampedWindowStartMs,
+                    windowDurationMs = visibleWindowDurationMs,
+                    trimStartMs = trimStartMs,
+                    trimEndMs = trimEndMs,
+                    playheadProvider = playheadProvider,
+                    enabled = enabled,
+                    onScrubStart = onTrimGestureStart,
+                    onViewportJump = { newWinStart, baseStart, baseEnd, scrubMs ->
+                        val (nextStart, nextEnd) = onWindowJump(
+                            newWinStart,
+                            baseStart,
+                            baseEnd,
+                            true
+                        )
+                        if (scrubMs != null) {
+                            onSeekPreview(nextStart)
+                        }
+                        nextStart to nextEnd
+                    },
+                    onScrubEnd = onTrimGestureCommit,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(28.dp)
+                        .padding(horizontal = 6.dp)
+                        .systemGestureExclusion()
+                )
+
+                Text(
+                    text = formatOverviewClock(meta.durationMs),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colorScheme.onSurfaceVariant,
+                    fontSize = 10.sp
+                )
+
+                IconButton(
+                    onClick = {
+                        val (nextStart, nextEnd) = onWindowJump(
+                            clampedWindowStartMs + LONG_VIDEO_NUDGE_STEP_MS,
+                            trimStartMs,
+                            trimEndMs,
+                            false
+                        )
+                        onTrimGestureCommit(nextStart, nextEnd)
+                    },
+                    enabled = canShiftRight,
+                    modifier = Modifier.size(32.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                        contentDescription = stringResource(R.string.trim_shift_right),
+                        tint = if (canShiftRight) {
+                            colorScheme.onSurface
+                        } else {
+                            colorScheme.onSurface.copy(alpha = 0.3f)
+                        },
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TextToolWorkspace(
+    textLayers: List<TextLayerState>,
+    enabled: Boolean,
+    onAddText: () -> Unit,
+    onSelectLayer: (String) -> Unit
+) {
+    val fallbackText = stringResource(R.string.tool_text)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        FilledTonalButton(
+            onClick = onAddText,
+            enabled = enabled,
+            shape = RoundedCornerShape(12.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Add,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = stringResource(R.string.text_add),
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1
+            )
+        }
+
+        textLayers.forEach { layer ->
+            val preview = layer.text.replace('\n', ' ').trim().ifBlank { fallbackText }
+            FilterChip(
+                selected = false,
+                onClick = { onSelectLayer(layer.id) },
+                enabled = enabled,
+                label = {
+                    Text(
+                        text = preview,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.width(88.dp)
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.TextFields,
+                        contentDescription = stringResource(R.string.text_edit_layers_desc),
+                        modifier = Modifier.size(16.dp)
+                    )
+                },
+                shape = RoundedCornerShape(10.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun AudioToolWorkspace(
+    audioMode: VideoAudioMode,
+    hasVideoAudioTrack: Boolean,
+    customAudioClip: AudioClipState?,
+    customAudioWindowStartMs: Long,
+    customAudioWindowDurationMs: Long,
+    playheadProvider: () -> Long,
+    isPlaying: Boolean,
+    enabled: Boolean,
+    labels: AudioTrimmerLabels,
+    onSelectMode: (VideoAudioMode) -> Unit,
+    onPickAudio: () -> Unit,
+    onTogglePlay: () -> Unit,
+    onDragStart: () -> Unit,
+    onRangeChanged: (Long, Long) -> Unit,
+    onDragEnd: (Long, Long) -> Unit,
+    onWindowJump: (Long) -> Unit,
+    onRemoveAudio: () -> Unit
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 10.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .selectableGroup()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            AudioModeChip(
+                label = stringResource(R.string.audio_source_original),
+                icon = Icons.AutoMirrored.Rounded.VolumeUp,
+                selected = audioMode == VideoAudioMode.ORIGINAL,
+                enabled = enabled && hasVideoAudioTrack,
+                onClick = { onSelectMode(VideoAudioMode.ORIGINAL) }
+            )
+            AudioModeChip(
+                label = stringResource(R.string.audio_source_none),
+                icon = Icons.AutoMirrored.Rounded.VolumeOff,
+                selected = audioMode == VideoAudioMode.NONE,
+                enabled = enabled,
+                onClick = { onSelectMode(VideoAudioMode.NONE) }
+            )
+            AudioModeChip(
+                label = stringResource(R.string.audio_source_custom),
+                icon = Icons.Rounded.MusicNote,
+                selected = audioMode == VideoAudioMode.CUSTOM,
+                enabled = enabled,
+                onClick = { onSelectMode(VideoAudioMode.CUSTOM) }
+            )
+        }
+
+        if (!hasVideoAudioTrack) {
+            Text(
+                text = stringResource(R.string.audio_no_track_video),
+                style = MaterialTheme.typography.labelSmall,
+                color = colorScheme.onSurfaceVariant
+            )
+        }
+
+        if (audioMode == VideoAudioMode.CUSTOM) {
+            if (customAudioClip == null) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = stringResource(R.string.audio_pick_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                        FilledTonalButton(
+                            onClick = onPickAudio,
+                            enabled = enabled,
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AudioFile,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.audio_pick_file),
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            } else {
+                AudioTrimmerBar(
+                    state = customAudioClip,
+                    playheadProvider = playheadProvider,
+                    isPlaying = isPlaying,
+                    enabled = enabled,
+                    windowStartMs = customAudioWindowStartMs,
+                    windowDurationMs = customAudioWindowDurationMs,
+                    labels = labels,
+                    onTogglePlay = onTogglePlay,
+                    onDragStart = onDragStart,
+                    onRangeChanged = onRangeChanged,
+                    onDragEnd = onDragEnd,
+                    onWindowJump = onWindowJump,
+                    onReplaceAudio = onPickAudio,
+                    onRemoveAudio = onRemoveAudio
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AudioModeChip(
+    label: String,
+    icon: ImageVector,
+    selected: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val containerColor = when {
+        selected -> colorScheme.primaryContainer
+        enabled -> colorScheme.surfaceContainerHigh
+        else -> colorScheme.surfaceContainer
+    }
+    val contentColor = when {
+        selected -> colorScheme.onPrimaryContainer
+        enabled -> colorScheme.onSurface
+        else -> colorScheme.onSurface.copy(alpha = 0.38f)
+    }
+    val borderColor = when {
+        selected -> colorScheme.primary
+        enabled -> colorScheme.outlineVariant.copy(alpha = 0.55f)
+        else -> colorScheme.outlineVariant.copy(alpha = 0.25f)
+    }
+
+    Surface(
+        selected = selected,
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(10.dp),
+        color = containerColor,
+        contentColor = contentColor,
+        border = BorderStroke(width = 1.dp, color = borderColor),
+        modifier = Modifier
+            .defaultMinSize(minHeight = 40.dp)
+            .semantics { role = Role.Tab }
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier.size(14.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                color = contentColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun EmojiToolWorkspace(
+    selectedEmojis: List<String>,
+    enabled: Boolean,
+    onToggleEmoji: (String) -> Unit,
+    onOpenCustomDialog: () -> Unit
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = stringResource(
+                    R.string.editor_emoji_selected_format,
+                    selectedEmojis.joinToString(" ")
+                ),
+                style = MaterialTheme.typography.labelLarge,
+                color = colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            TextButton(
+                onClick = onOpenCustomDialog,
+                enabled = enabled,
+                shape = RoundedCornerShape(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Edit,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(stringResource(R.string.edit))
+            }
+        }
+
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(8),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(128.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            items(CURATED_STICKER_EMOJIS, key = { it }, contentType = { "emoji_cell" }) { emoji ->
+                val isSelected = emoji in selectedEmojis
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(
+                            if (isSelected) colorScheme.primaryContainer else Color.Transparent
+                        )
+                        .clickable(enabled = enabled) { onToggleEmoji(emoji) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(text = emoji, fontSize = 20.sp)
+                }
+            }
+        }
+
+        if (selectedEmojis.size >= MAX_STICKER_EMOJIS) {
+            Text(
+                text = stringResource(R.string.editor_emoji_max_hint, MAX_STICKER_EMOJIS),
+                style = MaterialTheme.typography.labelSmall,
+                color = colorScheme.onSurfaceVariant
+            )
+        }
     }
 }
 
@@ -1207,8 +2099,9 @@ private fun IntegratedFilmstripTrimmer(
 ) {
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
-    val primaryColor = MaterialTheme.colorScheme.primary
-    val handleIconColor = MaterialTheme.colorScheme.onPrimary
+    val colorScheme = MaterialTheme.colorScheme
+    val primaryColor = colorScheme.primary
+    val handleIconColor = colorScheme.onPrimary
 
     val handleVisualWidthPx = with(density) { 14.dp.toPx() }
     val handleTouchHalfWidthPx = with(density) { 24.dp.toPx() } // 48.dp touch target!
@@ -1238,7 +2131,7 @@ private fun IntegratedFilmstripTrimmer(
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
-            .background(Color(0xFF1E1E24))
+            .background(colorScheme.surfaceContainerHighest)
             .pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
@@ -1278,7 +2171,6 @@ private fun IntegratedFilmstripTrimmer(
                     var lastSeekClockMs = 0L
                     var hitBoundary = false
 
-                    // If user taps outside the current range, jump the selection smoothly inside the visible window.
                     if (mode == TrimmerDragMode.NONE) {
                         val tapFraction = (downX / widthPx).coerceIn(0f, 1f)
                         val tapCenterMs = visStart + (tapFraction.toDouble() * visDur.toDouble()).toLong()
@@ -1518,7 +2410,13 @@ private fun OverviewJumpScrubber(
     onScrubEnd: (finalStartMs: Long, finalEndMs: Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val primaryColor = MaterialTheme.colorScheme.primary
+    val colorScheme = MaterialTheme.colorScheme
+    val primaryColor = colorScheme.primary
+    val trackColor = colorScheme.surfaceContainerHighest
+    val tickColor = colorScheme.onSurfaceVariant.copy(alpha = 0.28f)
+    val viewportFillColor = colorScheme.onSurface.copy(alpha = 0.14f)
+    val viewportStrokeColor = colorScheme.onSurface.copy(alpha = 0.72f)
+    val playheadColor = colorScheme.onSurface
     val haptic = LocalHapticFeedback.current
 
     val currentDurationMs by rememberUpdatedState(videoDurationMs)
@@ -1592,26 +2490,23 @@ private fun OverviewJumpScrubber(
             val trackTop = (h - trackH) / 2f
             val corner = CornerRadius(trackH / 2f, trackH / 2f)
 
-            // Base full-video track
             drawRoundRect(
-                color = Color(0xFF2B2B36),
+                color = trackColor,
                 topLeft = Offset(0f, trackTop),
                 size = Size(w, trackH),
                 cornerRadius = corner
             )
 
-            // Subtle quarter guide ticks for long videos
             for (i in 1..3) {
                 val tx = w * (i / 4f)
                 drawLine(
-                    color = Color.White.copy(alpha = 0.16f),
+                    color = tickColor,
                     start = Offset(tx, trackTop + 1.dp.toPx()),
                     end = Offset(tx, trackTop + trackH - 1.dp.toPx()),
                     strokeWidth = 1.dp.toPx()
                 )
             }
 
-            // Trim range pill
             val trimStartX = DurationValidator.fractionForPosition(trimStartMs, videoDurationMs) * w
             val trimEndX = DurationValidator.fractionForPosition(trimEndMs, videoDurationMs) * w
             val minTrimW = 6.dp.toPx().coerceAtMost(w)
@@ -1624,7 +2519,6 @@ private fun OverviewJumpScrubber(
                 cornerRadius = corner
             )
 
-            // Active 30s viewport indicator rectangle
             val vpStartX = DurationValidator.fractionForPosition(windowStartMs, videoDurationMs) * w
             val vpEndX = DurationValidator.fractionForPosition(
                 (windowStartMs + windowDurationMs).coerceAtMost(videoDurationMs),
@@ -1637,23 +2531,22 @@ private fun OverviewJumpScrubber(
             val vpTop = (h - vpH) / 2f
             val vpCorner = CornerRadius(4.dp.toPx(), 4.dp.toPx())
             drawRoundRect(
-                color = Color.White.copy(alpha = 0.18f),
+                color = viewportFillColor,
                 topLeft = Offset(vpLeft, vpTop),
                 size = Size(vpW, vpH),
                 cornerRadius = vpCorner
             )
             drawRoundRect(
-                color = Color.White.copy(alpha = 0.78f),
+                color = viewportStrokeColor,
                 topLeft = Offset(vpLeft, vpTop),
                 size = Size(vpW, vpH),
                 cornerRadius = vpCorner,
                 style = Stroke(width = 1.5.dp.toPx())
             )
 
-            // Real-time playhead marker (read deferred to Draw phase)
             val phX = DurationValidator.fractionForPosition(playheadProvider(), videoDurationMs) * w
             drawLine(
-                color = Color.White,
+                color = playheadColor,
                 start = Offset(phX, vpTop + 2.dp.toPx()),
                 end = Offset(phX, vpTop + vpH - 2.dp.toPx()),
                 strokeWidth = 2.dp.toPx()
@@ -1669,7 +2562,7 @@ private fun formatOverviewClock(ms: Long): String {
     return String.format(Locale.US, "%02d:%02d", minutes, seconds)
 }
 
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawHandle(
+private fun DrawScope.drawHandle(
     centerX: Float,
     height: Float,
     width: Float,
@@ -1698,16 +2591,27 @@ private fun StickerEmojiPickerDialog(
     onDismiss: () -> Unit,
     onConfirm: (List<String>) -> Unit
 ) {
-    val picked = remember { mutableStateListOf<String>().apply { addAll(initialSelected.take(3)) } }
+    val picked = remember {
+        mutableStateListOf<String>().apply { addAll(initialSelected.take(MAX_STICKER_EMOJIS)) }
+    }
     var customInput by remember { mutableStateOf("") }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Pilih Emoji (1–3)", fontWeight = FontWeight.Bold) },
+        shape = RoundedCornerShape(16.dp),
+        title = {
+            Text(
+                text = stringResource(R.string.editor_emoji_title_range, MAX_STICKER_EMOJIS),
+                fontWeight = FontWeight.Bold
+            )
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "Terpilih: ${picked.ifEmpty { listOf("🙂") }.joinToString(" ")}",
+                    text = stringResource(
+                        R.string.editor_emoji_selected_format,
+                        picked.ifEmpty { listOf(DEFAULT_STICKER_EMOJI) }.joinToString(" ")
+                    ),
                     style = MaterialTheme.typography.bodyLarge
                 )
                 LazyVerticalGrid(
@@ -1734,7 +2638,7 @@ private fun StickerEmojiPickerDialog(
                                 .clickable {
                                     if (isSelected) {
                                         picked.remove(emoji)
-                                    } else if (picked.size < 3) {
+                                    } else if (picked.size < MAX_STICKER_EMOJIS) {
                                         picked.add(emoji)
                                     }
                                 },
@@ -1747,27 +2651,31 @@ private fun StickerEmojiPickerDialog(
                 OutlinedTextField(
                     value = customInput,
                     onValueChange = { customInput = it.take(8) },
-                    label = { Text("Atau ketik emoji custom") },
+                    label = { Text(stringResource(R.string.editor_emoji_custom_label)) },
                     singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
             }
         },
         confirmButton = {
-            Button(onClick = {
-                val finalList = if (customInput.isNotBlank()) {
-                    (picked + customInput.trim()).distinct().take(3)
-                } else {
-                    picked.toList()
-                }
-                onConfirm(finalList.ifEmpty { listOf("🙂") })
-            }) {
-                Text("Simpan")
+            Button(
+                onClick = {
+                    val finalList = if (customInput.isNotBlank()) {
+                        (picked + customInput.trim()).distinct().take(MAX_STICKER_EMOJIS)
+                    } else {
+                        picked.toList()
+                    }
+                    onConfirm(finalList.ifEmpty { listOf(DEFAULT_STICKER_EMOJI) })
+                },
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Text(stringResource(R.string.save))
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Batal")
+                Text(stringResource(R.string.cancel))
             }
         }
     )
@@ -1803,7 +2711,10 @@ private suspend fun executeVideoStickerSave(
     videoDurationMs: Long,
     startMs: Long,
     endMs: Long,
-    useAudio: Boolean,
+    audioSourceUri: Uri?,
+    audioStartMs: Long,
+    audioEndMs: Long,
+    audioSourceDurationMs: Long,
     crop: NativeCropRect,
     textLayers: List<TextLayerState>,
     emojis: List<String>,
@@ -1811,10 +2722,9 @@ private suspend fun executeVideoStickerSave(
     onProgress: (Float, String) -> Unit
 ): Result<StickerPack> = withContext(Dispatchers.IO) {
     if (!StickerCoreBridge.isNativeLoaded()) {
+        val loadErr = StickerCoreBridge.loadError() ?: "libsticker_core.so"
         return@withContext Result.failure(
-            IllegalStateException(
-                "Engine media native tidak tersedia: ${StickerCoreBridge.loadError() ?: "libsticker_core.so gagal dimuat"}"
-            )
+            IllegalStateException(context.getString(R.string.editor_native_unavailable, loadErr))
         )
     }
 
@@ -1826,7 +2736,9 @@ private suspend fun executeVideoStickerSave(
     val trimValidation = StickerCoreBridge.validateTrimRange(clampedStartMs, clampedEndMs, videoDurationMs)
     if (!trimValidation.ok) {
         return@withContext Result.failure(
-            IllegalArgumentException(trimValidation.errorMessage ?: "Rentang trim video tidak valid.")
+            IllegalArgumentException(
+                trimValidation.errorMessage ?: context.getString(R.string.video_trim_invalid)
+            )
         )
     }
 
@@ -1847,11 +2759,11 @@ private suspend fun executeVideoStickerSave(
 
     try {
         if (!workDir.mkdirs() && !workDir.exists()) {
-            throw IllegalStateException("Gagal membuat folder kerja sementara.")
+            throw IllegalStateException(context.getString(R.string.editor_temp_dir_failed))
         }
 
         // 1. Extract upright downsampled frames directly from content:// URI (zero full-file copy!)
-        onProgress(0.10f, "Mengekstrak frame animasi...")
+        onProgress(0.10f, context.getString(R.string.editor_progress_extracting_frames))
         val extracted = VideoThumbnailExtractor.extractFramesForExport(
             context = context,
             uri = videoUri,
@@ -1859,13 +2771,17 @@ private suspend fun executeVideoStickerSave(
             endMs = clampedEndMs,
             outDir = framesDir,
             onProgress = { frac ->
-                onProgress(0.10f + frac * 0.45f, "Mengekstrak frame ${(frac * 100).roundToInt()}%...")
+                val pct = (frac * 100).roundToInt()
+                onProgress(
+                    0.10f + frac * 0.45f,
+                    context.getString(R.string.editor_progress_extracting_frames_pct, pct)
+                )
             }
         ).getOrThrow()
 
-        // 3. Render transparent 512x512 text overlay PNG (100% WYSIWYG parity!)
+        // 2. Render transparent 512x512 text overlay PNG (100% WYSIWYG parity!)
         val overlayPath: String? = if (textLayers.isNotEmpty()) {
-            onProgress(0.58f, "Merender layer teks...")
+            onProgress(0.58f, context.getString(R.string.editor_progress_rendering_text))
             val overlayResult = StickerTextRenderer.renderLayersOverlayPng(
                 context = context,
                 layers = textLayers,
@@ -1877,8 +2793,8 @@ private suspend fun executeVideoStickerSave(
             null
         }
 
-        // 4. Encode REAL Animated WebP < 500 KB via Rust core (with post-write self-verification)
-        onProgress(0.65f, "Membuat stiker WebP animasi...")
+        // 3. Encode REAL Animated WebP < 500 KB via Rust core (with post-write self-verification)
+        onProgress(0.65f, context.getString(R.string.editor_progress_encoding_webp))
         val stickerFile = repository.allocateStickerFile(packId, stickerId)
         outStickerFile = stickerFile
 
@@ -1892,30 +2808,38 @@ private suspend fun executeVideoStickerSave(
         )
         if (!animResult.ok || animResult.data == null) {
             throw IllegalStateException(
-                animResult.errorMessage ?: "Gagal membuat stiker WebP animasi (${animResult.errorCode})."
+                animResult.errorMessage ?: context.getString(
+                    R.string.editor_sticker_process_failed,
+                    animResult.errorCode.toString(),
+                    context.getString(R.string.editor_save_failed_generic)
+                )
             )
         }
 
-        // 5. Optional Sound Sticker sidecar extraction & validation (NEVER fake audioPath = outStickerPath!)
+        // 4. Optional zero-copy Sound Sticker sidecar extraction & validation (original OR custom audio!)
         var validAudioPath: String? = null
         var audioDurationMs = 0L
-        if (useAudio) {
-            onProgress(0.82f, "Mengekstrak audio stiker...")
+        if (audioSourceUri != null) {
+            onProgress(0.82f, context.getString(R.string.editor_progress_extracting_audio))
+            val clampedAudio = DurationValidator.clampTrimRange(
+                startMs = audioStartMs,
+                endMs = audioEndMs,
+                videoDurationMs = audioSourceDurationMs
+            )
             val audioFile = repository.allocateAudioFile(packId, stickerId, "m4a")
             outAudioFile = audioFile
             val trimAudioResult = StickerAudioProcessor.extractTrimmedAudio(
                 context = context,
-                uri = videoUri,
+                uri = audioSourceUri,
                 outFile = audioFile,
-                startMs = clampedStartMs,
-                endMs = clampedEndMs
+                startMs = clampedAudio.startMs,
+                endMs = clampedAudio.endMs
             ).getOrThrow()
 
             val nativeAudioCheck = StickerCoreBridge.validateSoundFile(audioFile.absolutePath)
             if (!nativeAudioCheck.ok) {
                 throw IllegalStateException(
-                    nativeAudioCheck.errorMessage
-                        ?: "File audio hasil trim tidak memenuhi syarat WhatsApp (${nativeAudioCheck.errorCode})."
+                    nativeAudioCheck.errorMessage ?: context.getString(R.string.audio_validation_failed)
                 )
             }
             validAudioPath = trimAudioResult.file.absolutePath
@@ -1926,9 +2850,9 @@ private suspend fun executeVideoStickerSave(
             )
         }
 
-        // 6. Generate 96x96 < 50 KB tray icon if pack has no valid pack-scoped tray icon yet
+        // 5. Generate 96x96 < 50 KB tray icon if pack has no valid pack-scoped tray icon yet
         val currentPack = repository.getPackById(packId)
-            ?: throw NoSuchElementException("Pack stiker tidak ditemukan.")
+            ?: throw NoSuchElementException(context.getString(R.string.pack_not_found))
         val packDirPrefix = repository.getPackDir(packId).canonicalPath + File.separator
         val existingTrayValid = currentPack.trayImageFile.isNotBlank() &&
             File(currentPack.trayImageFile).let { f ->
@@ -1937,7 +2861,7 @@ private suspend fun executeVideoStickerSave(
             }
 
         val trayPathToSave: String? = if (!existingTrayValid) {
-            onProgress(0.92f, "Membuat ikon tray pack...")
+            onProgress(0.92f, context.getString(R.string.editor_progress_creating_tray))
             val trayTarget = repository.getTrayFilePath(packId, "webp")
             var trayRes = StickerCoreBridge.processTrayIcon(
                 inputPath = stickerFile.absolutePath,
@@ -1959,7 +2883,11 @@ private suspend fun executeVideoStickerSave(
             }
             if (!trayRes.ok) {
                 throw IllegalStateException(
-                    trayRes.errorMessage ?: "Gagal membuat ikon tray pack (${trayRes.errorCode})."
+                    trayRes.errorMessage ?: context.getString(
+                        R.string.editor_tray_create_failed,
+                        trayRes.errorCode.toString(),
+                        context.getString(R.string.editor_save_failed_generic)
+                    )
                 )
             }
             createdTrayPath = trayTarget
@@ -1968,8 +2896,8 @@ private suspend fun executeVideoStickerSave(
             null
         }
 
-        // 7. Atomically commit sticker item into repository
-        onProgress(0.97f, "Menyimpan ke pack...")
+        // 6. Atomically commit sticker item into repository
+        onProgress(0.97f, context.getString(R.string.editor_progress_saving_pack))
         val item = StickerItem(
             id = stickerId,
             filePath = stickerFile.absolutePath,
@@ -1985,28 +2913,17 @@ private suspend fun executeVideoStickerSave(
             "StickerMePerf",
             "totalSaveMs=$totalSaveMs frames=${extracted.frameCount} webpBytes=${stickerFile.length()} audio=${validAudioPath != null}"
         )
-        onProgress(1f, "Selesai!")
+        onProgress(1f, context.getString(R.string.done))
         Result.success(updatedPack)
     } catch (e: SecurityException) {
         cleanupPartial()
         Log.e(VIDEO_EDITOR_TAG, "executeVideoStickerSave permission denied: ${e.message}", e)
-        Result.failure(
-            SecurityException(
-                "Izin akses video telah berakhir. Silakan pilih ulang video dari galeri.",
-                e
-            )
-        )
+        Result.failure(SecurityException(context.getString(R.string.video_permission_expired), e))
     } catch (e: IOException) {
         cleanupPartial()
         Log.e(VIDEO_EDITOR_TAG, "executeVideoStickerSave IO error: ${e.message}", e)
-        Result.failure(
-            IOException(
-                "Gagal membaca video sumber atau ruang penyimpanan penuh. Silakan coba lagi.",
-                e
-            )
-        )
+        Result.failure(IOException(context.getString(R.string.video_source_read_failed), e))
     } catch (e: Exception) {
-        // Delete partial artifacts so zero corrupt/orphan files remain!
         cleanupPartial()
         Log.e(VIDEO_EDITOR_TAG, "executeVideoStickerSave failed: ${e.message}", e)
         Result.failure(e)

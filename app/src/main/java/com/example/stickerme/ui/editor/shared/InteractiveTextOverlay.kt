@@ -111,7 +111,9 @@ fun InteractiveTextOverlay(
     modifier: Modifier = Modifier,
     onDraggingTextChanged: (Boolean) -> Unit = {},
     textSnapState: TextSnapState = remember { TextSnapState() },
-    deleteZoneBottomPadding: Dp = 24.dp
+    deleteZoneBottomPadding: Dp = 24.dp,
+    dragToDeleteLabel: String = "Drag to delete",
+    releaseToDeleteLabel: String = "Release to delete"
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -430,7 +432,8 @@ fun InteractiveTextOverlay(
             val nativeCanvas = drawContext.canvas.nativeCanvas
             nativeCanvas.save()
             try {
-                nativeCanvas.clipRect(boxLeftPx, boxTopPx, boxLeftPx + boxSizePx, boxTopPx + boxSizePx)
+                // Intentionally unclipped to the 1:1 box so enlarged text overflows freely in preview.
+                // Final 512x512 export still crops naturally at the Bitmap bounds for WYSIWYG parity.
                 nativeCanvas.translate(boxLeftPx, boxTopPx)
                 StickerTextRenderer.drawLayersToCanvas(
                     canvas = nativeCanvas,
@@ -529,6 +532,8 @@ fun InteractiveTextOverlay(
 
             DeleteZonePill(
                 isOverDeleteZone = isOverDeleteZone,
+                dragToDeleteLabel = dragToDeleteLabel,
+                releaseToDeleteLabel = releaseToDeleteLabel,
                 onBoundsChanged = { deleteZoneBoundsInRoot = it }
             )
         }
@@ -538,6 +543,8 @@ fun InteractiveTextOverlay(
 @Composable
 private fun DeleteZonePill(
     isOverDeleteZone: Boolean,
+    dragToDeleteLabel: String,
+    releaseToDeleteLabel: String,
     onBoundsChanged: (Rect) -> Unit
 ) {
     val pillScaleState = animateFloatAsState(
@@ -592,7 +599,7 @@ private fun DeleteZonePill(
                 modifier = Modifier.size(20.dp)
             )
             Text(
-                text = if (isOverDeleteZone) "Release to delete" else "Drag to delete",
+                text = if (isOverDeleteZone) releaseToDeleteLabel else dragToDeleteLabel,
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold
             )

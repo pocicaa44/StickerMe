@@ -1,0 +1,275 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Aplikasi & Bahasa -->
+    <string name="app_name">Sticker Me</string>
+    <string name="language">Bahasa</string>
+    <string name="language_system">Sistem</string>
+    <string name="language_english">English</string>
+    <string name="language_indonesian">Bahasa Indonesia</string>
+
+    <!-- Umum -->
+    <string name="ok">OK</string>
+    <string name="cancel">Batal</string>
+    <string name="save">Simpan</string>
+    <string name="delete">Hapus</string>
+    <string name="edit">Ubah</string>
+    <string name="close">Tutup</string>
+    <string name="retry">Coba Lagi</string>
+    <string name="loading">Memuat…</string>
+    <string name="error">Kesalahan</string>
+    <string name="done">Selesai</string>
+    <string name="back">Kembali</string>
+    <string name="more_options">Menu lainnya</string>
+    <string name="replace">Ganti</string>
+    <string name="remove">Hapus</string>
+    <string name="keep_editing">Lanjut Edit</string>
+    <string name="got_it">Mengerti</string>
+    <string name="reload">Muat ulang</string>
+    <string name="warning">Perhatian</string>
+
+    <!-- Pills Up FAB -->
+    <string name="fab_sticker_regular">Reguler</string>
+    <string name="fab_sticker_animated">Animasi</string>
+    <string name="fab_open_menu">Menu tambah stiker</string>
+    <string name="fab_close_menu">Tutup menu</string>
+    <string name="fab_state_expanded">Terbuka</string>
+    <string name="fab_state_collapsed">Tertutup</string>
+    <string name="fab_menu_home_desc">Menu buat pack atau stiker</string>
+
+    <!-- Beranda & Detail Pack -->
+    <string name="home_empty_title">Belum ada pack stiker</string>
+    <string name="home_empty_subtitle">Buat pack pertamamu untuk mulai merancang stiker reguler dan animasi dengan audio opsional.</string>
+    <string name="home_create_pack">Buat Pack Baru</string>
+    <string name="home_new_pack">Pack Baru</string>
+    <string name="home_pack_count_format">%1$d pack lokal</string>
+    <string name="home_load_failed">Gagal memuat data pack stiker.</string>
+
+    <string name="pack_type_static">Statis</string>
+    <string name="pack_type_animated">Animasi</string>
+    <string name="pack_type_mixed">Campuran</string>
+    <string name="pack_type_empty">Kosong</string>
+    <string name="pack_count_format">%1$d/30</string>
+    <string name="pack_count_with_type_format">%1$d/30 stiker • %2$s</string>
+    <string name="pack_audio_badge">Audio</string>
+    <string name="pack_audio_count_format">%1$d audio</string>
+    <string name="pack_ready_to_export">Pack siap diekspor ke WhatsApp.</string>
+    <string name="pack_need_more_stickers">Tambah %1$d lagi untuk ekspor ke WhatsApp.</string>
+    <string name="pack_full_title">Pack Sudah Penuh</string>
+    <string name="pack_full_message">Pack \'%1$s\' sudah mencapai batas maksimal %2$d stiker.</string>
+    <string name="pack_empty_title">Pack ini masih kosong</string>
+    <string name="pack_empty_subtitle">Tekan tombol + di kanan bawah untuk menambahkan stiker.</string>
+    <string name="pack_not_found">Pack stiker tidak ditemukan.</string>
+    <string name="pack_icon_desc">Ikon pack %1$s</string>
+    <string name="pack_tray_icon_desc">Ikon tray %1$s</string>
+    <string name="pack_options_desc">Opsi pack</string>
+
+    <string name="export_to_wa">Ekspor WA</string>
+    <string name="export_success">Pack berhasil dikirim ke WhatsApp!</string>
+    <string name="export_cancelled">Ekspor dibatalkan.</string>
+    <string name="export_failed">Gagal Ekspor</string>
+    <string name="export_not_ready_title">Belum Siap Ekspor</string>
+    <string name="export_not_ready_message">Perbaiki hal berikut sebelum mengekspor ke WhatsApp:</string>
+    <string name="export_rejected_title">Ditolak oleh WhatsApp</string>
+    <string name="export_no_wa_title">WhatsApp Tidak Ditemukan</string>
+    <string name="export_no_wa_installed">Install WhatsApp atau WhatsApp Business untuk menambahkan pack stiker ini.</string>
+    <string name="export_no_wa_to_export">Install WhatsApp atau WhatsApp Business untuk mengekspor pack stiker.</string>
+    <string name="export_choose_wa_title">Pilih Aplikasi WhatsApp</string>
+    <string name="export_prep_failed">Gagal menyiapkan pack untuk WhatsApp: %1$s</string>
+    <string name="export_sticker_conversion_failed">konversi stiker gagal.</string>
+    <string name="export_unexpected_result">Kode hasil tidak terduga dari WhatsApp: %1$d</string>
+    <string name="export_target_not_installed">Aplikasi tujuan \'%1$s\' belum terpasang.</string>
+    <string name="export_launch_failed">Gagal membuka ekspor WhatsApp.</string>
+
+    <string name="rename_pack">Ubah Nama Pack</string>
+    <string name="rename_pack_title">Ubah Nama Pack</string>
+    <string name="rename_pack_success">Nama pack diperbarui.</string>
+    <string name="rename_pack_failed_title">Gagal Mengubah Nama</string>
+    <string name="rename_pack_failed_message">Periksa kembali nama pack.</string>
+
+    <string name="pack_name_label">Nama Pack</string>
+    <string name="pack_name_counter">%1$d/%2$d</string>
+    <string name="pack_name_empty_error">Nama pack tidak boleh kosong.</string>
+    <string name="pack_name_too_long_error">Nama pack maksimal %1$d karakter.</string>
+    <string name="pack_name_control_chars_error">Nama pack tidak boleh mengandung karakter kontrol.</string>
+    <string name="pack_publisher_label">Nama Author</string>
+    <string name="pack_publisher_default">StickerMe User</string>
+
+    <string name="create_pack_title">Buat Pack Stiker</string>
+    <string name="create_pack_subtitle">Satu pack bisa berisi stiker reguler, animasi, dan audio sekaligus.</string>
+    <string name="create_pack_submit">Buat</string>
+    <string name="create_pack_failed_title">Gagal Membuat Pack</string>
+    <string name="create_pack_failed_message">Periksa nama pack dan author.</string>
+
+    <string name="delete_pack_title">Hapus Pack \'%1$s\'?</string>
+    <string name="delete_pack_message">Seluruh %1$d stiker di dalam pack ini akan dihapus permanen.</string>
+    <string name="delete_pack_success">Pack \'%1$s\' dihapus.</string>
+    <string name="delete_pack_failed_title">Gagal Menghapus Pack</string>
+    <string name="delete_pack_failed_message">Terjadi kesalahan saat menghapus pack.</string>
+
+    <string name="delete_sticker_title">Hapus Stiker?</string>
+    <string name="delete_sticker_message">Stiker ini (dan audio pendampingnya jika ada) akan dihapus permanen dari pack.</string>
+    <string name="delete_sticker_success">Stiker dihapus.</string>
+    <string name="delete_sticker_failed_title">Gagal Menghapus Stiker</string>
+    <string name="delete_sticker_failed_message">Terjadi kesalahan saat menghapus stiker.</string>
+
+    <string name="choose_pack_title">Pilih Pack Tujuan</string>
+    <string name="by_publisher_format">Oleh %1$s</string>
+
+    <string name="sticker_detail_title">Detail Stiker</string>
+    <string name="sticker_detail_meta_pack_format">Pack: %1$s</string>
+    <string name="sticker_detail_meta_pack_size_format">Pack: %1$s • %2$d KB</string>
+    <string name="sticker_anim_badge">ANIM</string>
+    <string name="sticker_audio_play_desc">Putar audio stiker</string>
+    <string name="sticker_audio_stop_desc">Hentikan audio stiker</string>
+    <string name="sticker_audio_play_button">Putar Audio</string>
+    <string name="sticker_audio_stop_button">Hentikan Audio</string>
+    <string name="sticker_audio_play_button_dur">Putar Audio (%1$s)</string>
+    <string name="sticker_audio_stop_button_dur">Hentikan Audio (%1$s)</string>
+    <string name="sticker_audio_play_failed">Audio gagal diputar: %1$s</string>
+    <string name="sticker_saved">Stiker berhasil disimpan!</string>
+    <string name="sticker_load_failed">Rusak</string>
+    <string name="sticker_preview_desc">Pratinjau stiker %1$s</string>
+    <string name="sticker_item_desc">Stiker %1$s</string>
+
+    <!-- Dialog Font Kustom -->
+    <string name="custom_fonts_title">Font Kustom</string>
+    <string name="custom_fonts_manage_desc">Kelola font kustom</string>
+    <string name="custom_fonts_installed_format">Font Terpasang (%1$d):</string>
+    <string name="custom_fonts_empty">Belum ada font kustom yang diimpor.</string>
+    <string name="custom_fonts_import_button">Impor Font (.ttf / .otf)</string>
+    <string name="font_picker_unavailable_title">Pemilih File Tidak Tersedia</string>
+    <string name="font_picker_unavailable_message">Tidak dapat membuka pemilih file font.</string>
+    <string name="font_name_unreadable">Tidak dapat membaca nama file font. Pastikan file berformat .ttf atau .otf.</string>
+    <string name="font_format_unsupported">Format \'%1$s\' tidak didukung. Pilih file .ttf atau .otf.</string>
+    <string name="font_open_failed">Tidak dapat membuka file font yang dipilih.</string>
+    <string name="font_save_failed">Gagal menyimpan file font.</string>
+    <string name="font_read_failed">Gagal membaca file font.</string>
+    <string name="font_invalid_or_corrupt">File font \'%1$s\' rusak atau tidak didukung Android.</string>
+
+    <!-- Error Durasi Video & Audio -->
+    <string name="video_max_duration">Video maksimal 30 menit</string>
+    <string name="video_min_duration">Durasi video terlalu pendek</string>
+    <string name="video_invalid_duration">Durasi video tidak valid</string>
+    <string name="video_duration_exceeded_title">Durasi Melebihi Batas</string>
+    <string name="video_unreadable_title">Video Tidak Dapat Dibuka</string>
+    <string name="video_checking_title">Memeriksa Video</string>
+    <string name="video_checking_message">Membaca durasi video…</string>
+    <string name="video_read_error">Video tidak dapat dibaca atau file rusak.</string>
+    <string name="video_loading">Memuat video…</string>
+    <string name="video_unavailable">Video tidak tersedia</string>
+    <string name="video_preview_failed">Gagal memutar pratinjau video: %1$s</string>
+    <string name="video_permission_expired">Izin akses video telah berakhir. Silakan pilih ulang video dari galeri.</string>
+    <string name="video_source_read_failed">Gagal membaca video sumber atau ruang penyimpanan penuh. Silakan coba lagi.</string>
+    <string name="video_trim_invalid">Rentang trim video tidak valid.</string>
+
+    <string name="audio_max_duration">Audio maksimal 30 menit</string>
+    <string name="audio_min_duration">Audio minimal 0,5 detik</string>
+    <string name="audio_invalid_duration">Durasi audio tidak valid</string>
+    <string name="audio_read_error">Audio tidak dapat dibaca atau format file tidak didukung.</string>
+    <string name="audio_pick_hint">Pilih file audio maksimal 30 menit, lalu potong hingga 10 detik.</string>
+    <string name="audio_validation_failed">File audio hasil trim tidak memenuhi syarat WhatsApp.</string>
+
+    <!-- Dock Alat Editor & Trimmer -->
+    <string name="tool_trim">Potong</string>
+    <string name="tool_text">Teks</string>
+    <string name="tool_audio">Audio</string>
+    <string name="tool_emoji">Emoji</string>
+
+    <string name="editor_image_title">Stiker Reguler</string>
+    <string name="editor_video_title">Stiker Animasi</string>
+    <string name="editor_close_desc">Tutup editor</string>
+    <string name="editor_reset_crop">Reset Crop</string>
+    <string name="editor_saving">Menyimpan…</string>
+    <string name="editor_saving_image">Memproses stiker WebP…</string>
+    <string name="editor_saving_video">Menyimpan Stiker Animasi</string>
+    <string name="editor_save_failed_image">Gagal Menyimpan Stiker</string>
+    <string name="editor_save_failed_video">Gagal Menyimpan Stiker Video</string>
+    <string name="editor_save_failed_generic">Terjadi kesalahan saat memproses stiker.</string>
+    <string name="editor_pick_another_video">Pilih Video Lain</string>
+
+    <string name="editor_loading_image">Memuat gambar…</string>
+    <string name="editor_image_open_failed">Gagal Membuka Gambar</string>
+    <string name="editor_image_load_failed">Gagal memuat gambar dari perangkat.</string>
+    <string name="editor_image_preview_desc">Preview gambar stiker</string>
+    <string name="editor_image_stream_failed">Tidak dapat membuka aliran data gambar.</string>
+    <string name="editor_image_invalid_format">Format gambar tidak valid atau file rusak.</string>
+    <string name="editor_image_decode_failed">Decoder gagal membaca piksel gambar.</string>
+    <string name="editor_image_oom">Memori tidak cukup untuk memuat preview gambar.</string>
+    <string name="editor_image_permission_denied">Izin akses gambar ditolak: %1$s</string>
+    <string name="editor_image_crop_invalid">Area crop tidak valid. Coba sesuaikan ulang gambar.</string>
+    <string name="editor_image_cache_failed">Gagal menyalin file gambar sumber ke cache sementara.</string>
+
+    <string name="editor_discard_title">Buang perubahan?</string>
+    <string name="editor_discard_message">Crop, teks, audio, atau emoji yang belum disimpan akan hilang jika kamu keluar sekarang.</string>
+    <string name="editor_discard_confirm">Buang</string>
+
+    <string name="editor_emoji_title_range">Pilih Emoji (1–%1$d)</string>
+    <string name="editor_emoji_subtitle_format">Pilih 1–%1$d emoji untuk WhatsApp (%2$s)</string>
+    <string name="editor_emoji_selected_format">Terpilih: %1$s</string>
+    <string name="editor_emoji_custom_label">Atau ketik emoji custom</string>
+    <string name="editor_emoji_max_hint">Maksimal %1$d emoji terpilih. Ketuk emoji aktif untuk mengganti.</string>
+
+    <string name="editor_native_unavailable">Engine media native tidak tersedia: %1$s</string>
+    <string name="editor_temp_dir_failed">Gagal membuat folder kerja sementara.</string>
+    <string name="editor_text_render_failed">Gagal merender overlay teks: %1$s</string>
+    <string name="editor_sticker_process_failed">Proses stiker gagal [%1$s]: %2$s</string>
+    <string name="editor_tray_create_failed">Pembuatan ikon tray 96×96 gagal [%1$s]: %2$s</string>
+    <string name="editor_metadata_save_failed">Gagal menyimpan metadata stiker.</string>
+
+    <string name="editor_progress_validating_video">Memvalidasi video…</string>
+    <string name="editor_progress_extracting_frames">Mengekstrak frame animasi…</string>
+    <string name="editor_progress_extracting_frames_pct">Mengekstrak frame %1$d%%…</string>
+    <string name="editor_progress_rendering_text">Merender layer teks…</string>
+    <string name="editor_progress_encoding_webp">Membuat stiker WebP animasi…</string>
+    <string name="editor_progress_extracting_audio">Memproses audio stiker…</string>
+    <string name="editor_progress_creating_tray">Membuat ikon tray pack…</string>
+    <string name="editor_progress_saving_pack">Menyimpan ke pack…</string>
+
+    <string name="trim_range_format">Potong: %1$s – %2$s</string>
+    <string name="trim_window_format">Rentang: %1$s / maks %2$s</string>
+    <string name="trim_range_compact_format">Potong: %1$s – %2$s (%3$s / maks %4$s)</string>
+    <string name="trim_shift_left">Geser 15 detik mundur</string>
+    <string name="trim_shift_right">Geser 15 detik maju</string>
+
+    <string name="audio_source_none">Tanpa Suara</string>
+    <string name="audio_source_original">Audio Asli</string>
+    <string name="audio_source_custom">Audio Kustom</string>
+    <string name="audio_status_on">Audio AKTIF</string>
+    <string name="audio_pick_file">Tambah Audio</string>
+    <string name="audio_preview_play">Pratinjau audio</string>
+    <string name="audio_preview_pause">Jeda pratinjau audio</string>
+    <string name="audio_loading_waveform">Memuat gelombang suara…</string>
+    <string name="audio_attached_label">Audio terpasang</string>
+    <string name="audio_no_track_video">Video ini tidak memiliki track audio.</string>
+    <string name="audio_picker_unavailable">Tidak dapat membuka pemilih file audio.</string>
+
+    <!-- Editor Teks -->
+    <string name="text_add">Tambah Teks</string>
+    <string name="text_edit">Ubah Teks</string>
+    <string name="text_edit_layers_desc">Ubah layer teks</string>
+    <string name="text_delete_layer_desc">Hapus layer teks</string>
+    <string name="text_done_editing_desc">Selesai mengedit teks</string>
+    <string name="text_layer_deleted">Layer teks dihapus</string>
+    <string name="text_placeholder">Teks (mendukung multi-baris)</string>
+    <string name="text_color_tab">Warna</string>
+    <string name="text_font_tab">Font</string>
+    <string name="text_effects_tab">Efek</string>
+    <string name="text_style_title">Gaya Teks</string>
+    <string name="text_size">Skala Teks</string>
+    <string name="text_weight_format">Ketebalan: %1$s</string>
+    <string name="text_typeface">Jenis Huruf</string>
+    <string name="text_system_default">Bawaan Sistem</string>
+    <string name="text_color_label">Warna Teks</string>
+    <string name="text_outline_width">Ketebalan Garis</string>
+    <string name="text_outline_color">Warna Garis</string>
+    <string name="text_drop_shadow">Bayangan</string>
+    <string name="text_drop_shadow_subtitle">Menambah kontras lembut di belakang teks</string>
+    <string name="text_letter_spacing">Jarak Huruf</string>
+    <string name="text_px_format">%1$d px</string>
+    <string name="text_import_font">Impor Font</string>
+    <string name="text_font_imported">Font diimpor: %1$s</string>
+    <string name="text_font_import_failed">Gagal Mengimpor Font</string>
+    <string name="text_font_import_failed_message">Gunakan file .ttf atau .otf yang valid.</string>
+    <string name="text_drag_to_delete">Tarik untuk menghapus</string>
+    <string name="text_release_to_delete">Lepaskan untuk menghapus</string>
+</resources>

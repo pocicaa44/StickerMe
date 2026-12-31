@@ -92,7 +92,11 @@ fun PillsUpFabMenu(
     onExpandedChange: (Boolean) -> Unit,
     options: List<PillsUpOption>,
     modifier: Modifier = Modifier,
-    fabContentDescription: String = "Menu tambah stiker"
+    fabContentDescription: String = "Open menu",
+    openMenuDescription: String = fabContentDescription,
+    closeMenuDescription: String = "Close menu",
+    expandedStateDescription: String = "Expanded",
+    collapsedStateDescription: String = "Collapsed"
 ) {
     BackHandler(enabled = expanded) {
         onExpandedChange(false)
@@ -113,7 +117,7 @@ fun PillsUpFabMenu(
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
-                        onClickLabel = "Tutup menu",
+                        onClickLabel = closeMenuDescription,
                         onClick = { onExpandedChange(false) }
                     )
             )
@@ -229,7 +233,10 @@ fun PillsUpFabMenu(
             PillsUpMainFab(
                 expanded = expanded,
                 onClick = { onExpandedChange(!expanded) },
-                fabContentDescription = fabContentDescription
+                openMenuDescription = openMenuDescription,
+                closeMenuDescription = closeMenuDescription,
+                expandedStateDescription = expandedStateDescription,
+                collapsedStateDescription = collapsedStateDescription
             )
         }
     }
@@ -239,7 +246,10 @@ fun PillsUpFabMenu(
 private fun PillsUpMainFab(
     expanded: Boolean,
     onClick: () -> Unit,
-    fabContentDescription: String
+    openMenuDescription: String,
+    closeMenuDescription: String,
+    expandedStateDescription: String,
+    collapsedStateDescription: String
 ) {
     val rotationState = animateFloatAsState(
         targetValue = if (expanded) 45f else 0f,
@@ -289,8 +299,8 @@ private fun PillsUpMainFab(
         modifier = Modifier
             .size(56.dp)
             .semantics {
-                contentDescription = fabContentDescription
-                stateDescription = if (expanded) "Terbuka" else "Tertutup"
+                contentDescription = if (expanded) closeMenuDescription else openMenuDescription
+                stateDescription = if (expanded) expandedStateDescription else collapsedStateDescription
             }
     ) {
         Icon(

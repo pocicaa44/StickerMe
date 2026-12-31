@@ -927,4 +927,151 @@ mod tests {
         let p1 = base.get_pixel(1, 0);
         assert!((p1[0] as i32 - 138).abs() <= 1 && p1[3] == 255, "got {p1:?}");
     }
+
+    #[test]
+    fn test_overlay_edge_alpha_and_oversized_overflow_crop_512() {
+        let dir = make_temp_dir("overlay_edge_overflow");
+        let base_path = dir.join("base_rect.png");
+        let edge_overlay_path = dir.join("edge_overlay.png");
+        let oversized_overlay_path = dir.join("oversized_overlay.png");
+        let static_out = dir.join("static_edge.webp");
+        let frames_dir = dir.join("frames");
+        let anim_out = dir.join("anim_edge.webp");
+        fs::create_dir_all(&frames_dir).unwrap();
+
+        // Non-square base image with semi-transparent pixels and solid blue interior.
+        let base_img = RgbaImage::from_fn(900, 600, |x, y| {
+            let a = if (x + y) % 13 == 0 { 160 } else { 255 };
+            Rgba([20, 50, 210, a])
+        });
+        base_img
+            .save_with_format(&base_path, ImageFormat::Png)
+            .unwrap();
+
+        // Overflowing crop rect extending past all four normalized bounds.
+        let overflow_crop = CropRect {
+            left: -0.2,
+            top: -0.2,
+            right: 1.2,
+            bottom: 1.2,
+        };
+
+        // Direct crop + resize yields exact 512x512 RGBA without panic/OOB.
+        let mut canvas = crop::crop_and_resize_square(
+            &image::DynamicImage::ImageRgba8(base_img.clone()),
+            Some(overflow_crop),
+            512,
+        )
+        .unwrap();
+        assert_eq!((canvas.width(), canvas.height()), (512, 512));
+        assert_eq!(canvas.as_raw().len(), 512 * 512 * 4);
+
+        // Oversized 640x640 overlay must be rejected with InvalidDimensions (no panic/OOB).
+        let oversized = RgbaImage::from_pixel(640, 640, Rgba([255, 255, 0, 220]));
+        let direct_err = crop::composite_rgba_in_place(&mut canvas, &oversized).unwrap_err();
+        assert_eq!(direct_err.code(), ErrorCode::InvalidDimensions);
+        oversized
+            .save_with_format(&oversized_overlay_path, ImageFormat::Png)
+            .unwrap();
+        let static_ov_err = process_static_sticker(
+            &base_path,
+            &static_out,
+            overflow_crop,
+            Some(&oversized_overlay_path),
+            100 * 1024,
+        )
+        .unwrap_err();
+        assert_eq!(static_ov_err.code(), ErrorCode::InvalidDimensions);
+
+        // High-opacity text-band overlay reaching all four outer boundaries (x=0/511, y=0/511).
+        let mut edge_overlay = RgbaImage::from_pixel(512, 512, Rgba([0, 0, 0, 0]));
+        for y in 0..512u32 {
+            for x in 0..512u32 {
+                if y < 24 || y >= 488 {
+                    // Top/bottom bands reaching y=0 and y=511 (opaque on outer edge, semi-transparent inside).
+                    let a = if y == 0 || y == 511 { 255 } else { 220 };
+                    edge_overlay.put_pixel(x, y, Rgba([245, 40, 30, a]));
+                } else if x < 8 || x >= 504 {
+                    // Left/right edge strokes reaching x=0 and x=511.
+                    let a = if x == 0 || x == 511 { 255 } else { 210 };
+                    edge_overlay.put_pixel(x, y, Rgba([250, 220, 20, a]));
+                }
+            }
+        }
+        edge_overlay
+            .save_with_format(&edge_overlay_path, ImageFormat::Png)
+            .unwrap();
+
+        crop::composite_rgba_in_place(&mut canvas, &edge_overlay).unwrap();
+        assert_eq!((canvas.width(), canvas.height()), (512, 512));
+        assert_eq!(canvas.as_raw().len(), 512 * 512 * 4);
+        for &(x, y) in &[
+            (0, 0),
+            (511, 0),
+            (0, 511),
+            (511, 511),
+            (256, 0),
+            (256, 511),
+        ] {
+            let p = canvas.get_pixel(x, y);
+            assert_eq!(*p, Rgba([245, 40, 30, 255]), "edge pixel mismatch at ({x},{y})");
+        }
+        for &(x, y) in &[(0, 256), (511, 256)] {
+            let p = canvas.get_pixel(x, y);
+            assert_eq!(*p, Rgba([250, 220, 20, 255]), "side edge pixel mismatch at ({x},{y})");
+        }
+        let interior = canvas.get_pixel(256, 256);
+        assert!(interior[2] > 180 && interior[0] < 60, "expected base blue interior, got {interior:?}");
+
+        // End-to-end static sticker with overflowing crop + edge-reaching overlay.
+        let static_metrics = process_static_sticker(
+            &base_path,
+            &static_out,
+            overflow_crop,
+            Some(&edge_overlay_path),
+            100 * 1024,
+        )
+        .unwrap();
+        assert_eq!((static_metrics.width, static_metrics.height), (512, 512));
+        assert!(static_metrics.byte_size > 0 && static_metrics.byte_size <= 100_000);
+        let decoded_static = image::open(&static_out).unwrap().to_rgba8();
+        assert_eq!((decoded_static.width(), decoded_static.height()), (512, 512));
+        assert!(decoded_static.get_pixel(0, 0)[0] > 180);
+        assert!(decoded_static.get_pixel(511, 511)[0] > 180);
+        assert!(decoded_static.get_pixel(256, 256)[2] > 180);
+
+        // End-to-end animated sticker (2 frames) with overflowing crop + oversized rejection + edge overlay.
+        for i in 0..2u32 {
+            make_gradient_image(640, 480, i * 60)
+                .save_with_format(frames_dir.join(format!("frame_{i:02}.png")), ImageFormat::Png)
+                .unwrap();
+        }
+        let anim_ov_err = process_animated_sticker_from_frames(
+            &frames_dir,
+            &[250, 250],
+            overflow_crop,
+            Some(&oversized_overlay_path),
+            500 * 1024,
+            &anim_out,
+        )
+        .unwrap_err();
+        assert_eq!(anim_ov_err.code(), ErrorCode::InvalidDimensions);
+
+        let anim_metrics = process_animated_sticker_from_frames(
+            &frames_dir,
+            &[250, 250],
+            overflow_crop,
+            Some(&edge_overlay_path),
+            500 * 1024,
+            &anim_out,
+        )
+        .unwrap();
+        assert_eq!((anim_metrics.width, anim_metrics.height), (512, 512));
+        assert!(anim_metrics.is_animated);
+        assert!(anim_metrics.frame_count >= 2);
+        assert!(anim_metrics.duration_ms <= 10_000);
+        assert!(anim_metrics.byte_size > 0 && anim_metrics.byte_size <= 500_000);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

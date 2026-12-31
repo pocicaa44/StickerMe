@@ -503,6 +503,8 @@ fun SharedCropViewport(
     snapGuideColor: Color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
     cornerTickLength: Dp = 14.dp,
     deleteZoneBottomPadding: Dp = 24.dp,
+    dragToDeleteLabel: String = "Drag to delete",
+    releaseToDeleteLabel: String = "Release to delete",
     mediaContent: @Composable (Modifier) -> Unit
 ) {
     val density = LocalDensity.current
@@ -650,6 +652,8 @@ fun SharedCropViewport(
             onDraggingTextChanged = onDraggingTextChanged,
             textSnapState = textSnapState,
             deleteZoneBottomPadding = deleteZoneBottomPadding,
+            dragToDeleteLabel = dragToDeleteLabel,
+            releaseToDeleteLabel = releaseToDeleteLabel,
             modifier = Modifier.fillMaxSize()
         )
     }

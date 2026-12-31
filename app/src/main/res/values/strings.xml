@@ -1,13 +1,275 @@
+<?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- App & Language -->
     <string name="app_name">Sticker Me</string>
-    <string name="video_max_duration">Video maksimal 30 menit</string>
-    <string name="video_read_error">Video tidak dapat dibaca atau file rusak.</string>
-    <string name="pick_another_video">Pilih Video Lain</string>
-    <string name="fab_static_image">Gambar Statis</string>
-    <string name="fab_animated_video">Video Animasi</string>
-    <string name="fab_audio_sticker">Stiker Audio</string>
-    <string name="fab_create_pack">Buat Pack Baru</string>
-    <string name="export_to_whatsapp">Ekspor WA</string>
-    <string name="empty_packs_title">Belum ada pack stiker</string>
-    <string name="empty_packs_subtitle">Buat pack pertamamu untuk mulai merancang stiker statis, animasi, dan audio.</string>
+    <string name="language">Language</string>
+    <string name="language_system">System</string>
+    <string name="language_english">English</string>
+    <string name="language_indonesian">Bahasa Indonesia</string>
+
+    <!-- Common -->
+    <string name="ok">OK</string>
+    <string name="cancel">Cancel</string>
+    <string name="save">Save</string>
+    <string name="delete">Delete</string>
+    <string name="edit">Edit</string>
+    <string name="close">Close</string>
+    <string name="retry">Retry</string>
+    <string name="loading">Loading…</string>
+    <string name="error">Error</string>
+    <string name="done">Done</string>
+    <string name="back">Back</string>
+    <string name="more_options">More options</string>
+    <string name="replace">Replace</string>
+    <string name="remove">Remove</string>
+    <string name="keep_editing">Keep editing</string>
+    <string name="got_it">Got it</string>
+    <string name="reload">Reload</string>
+    <string name="warning">Warning</string>
+
+    <!-- Pills Up FAB -->
+    <string name="fab_sticker_regular">Regular</string>
+    <string name="fab_sticker_animated">Animated</string>
+    <string name="fab_open_menu">Open add sticker menu</string>
+    <string name="fab_close_menu">Close menu</string>
+    <string name="fab_state_expanded">Expanded</string>
+    <string name="fab_state_collapsed">Collapsed</string>
+    <string name="fab_menu_home_desc">Menu to create pack or sticker</string>
+
+    <!-- Home & Pack Detail -->
+    <string name="home_empty_title">No sticker packs yet</string>
+    <string name="home_empty_subtitle">Create your first pack to start designing regular and animated stickers with optional audio.</string>
+    <string name="home_create_pack">Create New Pack</string>
+    <string name="home_new_pack">New Pack</string>
+    <string name="home_pack_count_format">%1$d local packs</string>
+    <string name="home_load_failed">Failed to load sticker pack data.</string>
+
+    <string name="pack_type_static">Static</string>
+    <string name="pack_type_animated">Animated</string>
+    <string name="pack_type_mixed">Mixed</string>
+    <string name="pack_type_empty">Empty</string>
+    <string name="pack_count_format">%1$d/30</string>
+    <string name="pack_count_with_type_format">%1$d/30 stickers • %2$s</string>
+    <string name="pack_audio_badge">Audio</string>
+    <string name="pack_audio_count_format">%1$d audio</string>
+    <string name="pack_ready_to_export">Pack is ready to export to WhatsApp.</string>
+    <string name="pack_need_more_stickers">Add %1$d more to export to WhatsApp.</string>
+    <string name="pack_full_title">Pack Is Full</string>
+    <string name="pack_full_message">Pack \'%1$s\' has reached the maximum limit of %2$d stickers.</string>
+    <string name="pack_empty_title">This pack is empty</string>
+    <string name="pack_empty_subtitle">Tap the + button in the bottom-right corner to add a sticker.</string>
+    <string name="pack_not_found">Sticker pack not found.</string>
+    <string name="pack_icon_desc">Pack icon %1$s</string>
+    <string name="pack_tray_icon_desc">Tray icon %1$s</string>
+    <string name="pack_options_desc">Pack options</string>
+
+    <string name="export_to_wa">Export WA</string>
+    <string name="export_success">Pack sent to WhatsApp!</string>
+    <string name="export_cancelled">Export cancelled.</string>
+    <string name="export_failed">Export Failed</string>
+    <string name="export_not_ready_title">Not Ready to Export</string>
+    <string name="export_not_ready_message">Fix the following before exporting to WhatsApp:</string>
+    <string name="export_rejected_title">Rejected by WhatsApp</string>
+    <string name="export_no_wa_title">WhatsApp Not Found</string>
+    <string name="export_no_wa_installed">Install WhatsApp or WhatsApp Business to add this sticker pack.</string>
+    <string name="export_no_wa_to_export">Install WhatsApp or WhatsApp Business to export sticker packs.</string>
+    <string name="export_choose_wa_title">Choose WhatsApp App</string>
+    <string name="export_prep_failed">Failed to prepare pack for WhatsApp: %1$s</string>
+    <string name="export_sticker_conversion_failed">sticker conversion failed.</string>
+    <string name="export_unexpected_result">Unexpected result code from WhatsApp: %1$d</string>
+    <string name="export_target_not_installed">Selected target app \'%1$s\' is not installed.</string>
+    <string name="export_launch_failed">Failed to launch WhatsApp export.</string>
+
+    <string name="rename_pack">Rename Pack</string>
+    <string name="rename_pack_title">Rename Pack</string>
+    <string name="rename_pack_success">Pack name updated.</string>
+    <string name="rename_pack_failed_title">Rename Failed</string>
+    <string name="rename_pack_failed_message">Please check the pack name and try again.</string>
+
+    <string name="pack_name_label">Pack Name</string>
+    <string name="pack_name_counter">%1$d/%2$d</string>
+    <string name="pack_name_empty_error">Pack name cannot be empty.</string>
+    <string name="pack_name_too_long_error">Pack name must be at most %1$d characters.</string>
+    <string name="pack_name_control_chars_error">Pack name cannot contain control characters.</string>
+    <string name="pack_publisher_label">Author Name</string>
+    <string name="pack_publisher_default">StickerMe User</string>
+
+    <string name="create_pack_title">Create Sticker Pack</string>
+    <string name="create_pack_subtitle">One pack can hold regular, animated, and audio-enabled stickers together.</string>
+    <string name="create_pack_submit">Create</string>
+    <string name="create_pack_failed_title">Failed to Create Pack</string>
+    <string name="create_pack_failed_message">Please check the pack name and author.</string>
+
+    <string name="delete_pack_title">Delete Pack \'%1$s\'?</string>
+    <string name="delete_pack_message">All %1$d stickers in this pack will be permanently deleted.</string>
+    <string name="delete_pack_success">Pack \'%1$s\' deleted.</string>
+    <string name="delete_pack_failed_title">Failed to Delete Pack</string>
+    <string name="delete_pack_failed_message">An error occurred while deleting the pack.</string>
+
+    <string name="delete_sticker_title">Delete Sticker?</string>
+    <string name="delete_sticker_message">This sticker (and its attached audio, if any) will be permanently deleted from the pack.</string>
+    <string name="delete_sticker_success">Sticker deleted.</string>
+    <string name="delete_sticker_failed_title">Failed to Delete Sticker</string>
+    <string name="delete_sticker_failed_message">An error occurred while deleting the sticker.</string>
+
+    <string name="choose_pack_title">Choose Target Pack</string>
+    <string name="by_publisher_format">By %1$s</string>
+
+    <string name="sticker_detail_title">Sticker Details</string>
+    <string name="sticker_detail_meta_pack_format">Pack: %1$s</string>
+    <string name="sticker_detail_meta_pack_size_format">Pack: %1$s • %2$d KB</string>
+    <string name="sticker_anim_badge">ANIM</string>
+    <string name="sticker_audio_play_desc">Play sticker audio</string>
+    <string name="sticker_audio_stop_desc">Stop sticker audio</string>
+    <string name="sticker_audio_play_button">Play Audio</string>
+    <string name="sticker_audio_stop_button">Stop Audio</string>
+    <string name="sticker_audio_play_button_dur">Play Audio (%1$s)</string>
+    <string name="sticker_audio_stop_button_dur">Stop Audio (%1$s)</string>
+    <string name="sticker_audio_play_failed">Failed to play audio: %1$s</string>
+    <string name="sticker_saved">Sticker saved!</string>
+    <string name="sticker_load_failed">Corrupt</string>
+    <string name="sticker_preview_desc">Sticker preview %1$s</string>
+    <string name="sticker_item_desc">Sticker %1$s</string>
+
+    <!-- Custom Fonts Dialog -->
+    <string name="custom_fonts_title">Custom Fonts</string>
+    <string name="custom_fonts_manage_desc">Manage custom fonts</string>
+    <string name="custom_fonts_installed_format">Installed Fonts (%1$d):</string>
+    <string name="custom_fonts_empty">No custom fonts imported yet.</string>
+    <string name="custom_fonts_import_button">Import Font (.ttf / .otf)</string>
+    <string name="font_picker_unavailable_title">File Picker Unavailable</string>
+    <string name="font_picker_unavailable_message">Unable to open the font file picker.</string>
+    <string name="font_name_unreadable">Unable to read the font filename. Make sure the file is .ttf or .otf.</string>
+    <string name="font_format_unsupported">Format \'%1$s\' is not supported. Choose a .ttf or .otf file.</string>
+    <string name="font_open_failed">Unable to open the selected font file.</string>
+    <string name="font_save_failed">Failed to save font file.</string>
+    <string name="font_read_failed">Failed to read font file.</string>
+    <string name="font_invalid_or_corrupt">Font file \'%1$s\' is corrupted or unsupported on Android.</string>
+
+    <!-- Video & Audio Duration Errors -->
+    <string name="video_max_duration">Maximum video duration is 30 minutes</string>
+    <string name="video_min_duration">Video duration is too short</string>
+    <string name="video_invalid_duration">Invalid video duration</string>
+    <string name="video_duration_exceeded_title">Duration Exceeds Limit</string>
+    <string name="video_unreadable_title">Cannot Open Video</string>
+    <string name="video_checking_title">Checking Video</string>
+    <string name="video_checking_message">Reading video duration…</string>
+    <string name="video_read_error">Video cannot be read or the file is corrupted.</string>
+    <string name="video_loading">Loading video…</string>
+    <string name="video_unavailable">Video unavailable</string>
+    <string name="video_preview_failed">Failed to play video preview: %1$s</string>
+    <string name="video_permission_expired">Video access permission expired. Please pick the video again from your gallery.</string>
+    <string name="video_source_read_failed">Failed to read the source video or storage is full. Please try again.</string>
+    <string name="video_trim_invalid">Invalid video trim range.</string>
+
+    <string name="audio_max_duration">Maximum audio duration is 30 minutes</string>
+    <string name="audio_min_duration">Audio must be at least 0.5 seconds</string>
+    <string name="audio_invalid_duration">Invalid audio duration</string>
+    <string name="audio_read_error">Audio cannot be read or the file format is unsupported.</string>
+    <string name="audio_pick_hint">Choose an audio file up to 30 minutes, then trim up to 10 seconds.</string>
+    <string name="audio_validation_failed">Trimmed audio does not meet WhatsApp requirements.</string>
+
+    <!-- Editor Tools Dock & Trimmers -->
+    <string name="tool_trim">Trim</string>
+    <string name="tool_text">Text</string>
+    <string name="tool_audio">Audio</string>
+    <string name="tool_emoji">Emoji</string>
+
+    <string name="editor_image_title">Regular Sticker</string>
+    <string name="editor_video_title">Animated Sticker</string>
+    <string name="editor_close_desc">Close editor</string>
+    <string name="editor_reset_crop">Reset Crop</string>
+    <string name="editor_saving">Saving…</string>
+    <string name="editor_saving_image">Processing WebP sticker…</string>
+    <string name="editor_saving_video">Saving Animated Sticker</string>
+    <string name="editor_save_failed_image">Failed to Save Sticker</string>
+    <string name="editor_save_failed_video">Failed to Save Video Sticker</string>
+    <string name="editor_save_failed_generic">An error occurred while processing the sticker.</string>
+    <string name="editor_pick_another_video">Pick Another Video</string>
+
+    <string name="editor_loading_image">Loading image…</string>
+    <string name="editor_image_open_failed">Failed to Open Image</string>
+    <string name="editor_image_load_failed">Failed to load image from device.</string>
+    <string name="editor_image_preview_desc">Sticker image preview</string>
+    <string name="editor_image_stream_failed">Unable to open image data stream.</string>
+    <string name="editor_image_invalid_format">Invalid image format or corrupted file.</string>
+    <string name="editor_image_decode_failed">Decoder failed to read image pixels.</string>
+    <string name="editor_image_oom">Not enough memory to load the image preview.</string>
+    <string name="editor_image_permission_denied">Image access permission denied: %1$s</string>
+    <string name="editor_image_crop_invalid">Invalid crop area. Please adjust the image again.</string>
+    <string name="editor_image_cache_failed">Failed to copy source image to temporary cache.</string>
+
+    <string name="editor_discard_title">Discard changes?</string>
+    <string name="editor_discard_message">Unsaved crop, text, audio, or emoji changes will be lost if you leave now.</string>
+    <string name="editor_discard_confirm">Discard</string>
+
+    <string name="editor_emoji_title_range">Choose Emoji (1–%1$d)</string>
+    <string name="editor_emoji_subtitle_format">Choose 1–%1$d emojis for WhatsApp (%2$s)</string>
+    <string name="editor_emoji_selected_format">Selected: %1$s</string>
+    <string name="editor_emoji_custom_label">Or type a custom emoji</string>
+    <string name="editor_emoji_max_hint">Maximum %1$d emojis selected. Tap an active emoji to replace it.</string>
+
+    <string name="editor_native_unavailable">Native media engine unavailable: %1$s</string>
+    <string name="editor_temp_dir_failed">Failed to create temporary working folder.</string>
+    <string name="editor_text_render_failed">Failed to render text overlay: %1$s</string>
+    <string name="editor_sticker_process_failed">Sticker processing failed [%1$s]: %2$s</string>
+    <string name="editor_tray_create_failed">Failed to create 96×96 tray icon [%1$s]: %2$s</string>
+    <string name="editor_metadata_save_failed">Failed to save sticker metadata.</string>
+
+    <string name="editor_progress_validating_video">Validating video…</string>
+    <string name="editor_progress_extracting_frames">Extracting animation frames…</string>
+    <string name="editor_progress_extracting_frames_pct">Extracting frames %1$d%%…</string>
+    <string name="editor_progress_rendering_text">Rendering text layers…</string>
+    <string name="editor_progress_encoding_webp">Encoding animated WebP sticker…</string>
+    <string name="editor_progress_extracting_audio">Processing sticker audio…</string>
+    <string name="editor_progress_creating_tray">Creating pack tray icon…</string>
+    <string name="editor_progress_saving_pack">Saving to pack…</string>
+
+    <string name="trim_range_format">Trim: %1$s – %2$s</string>
+    <string name="trim_window_format">Range: %1$s / %2$s max</string>
+    <string name="trim_range_compact_format">Trim: %1$s – %2$s (%3$s / max %4$s)</string>
+    <string name="trim_shift_left">Shift 15 seconds backward</string>
+    <string name="trim_shift_right">Shift 15 seconds forward</string>
+
+    <string name="audio_source_none">Muted</string>
+    <string name="audio_source_original">Original Audio</string>
+    <string name="audio_source_custom">Custom Audio</string>
+    <string name="audio_status_on">Audio ON</string>
+    <string name="audio_pick_file">Add Audio</string>
+    <string name="audio_preview_play">Preview audio</string>
+    <string name="audio_preview_pause">Pause audio preview</string>
+    <string name="audio_loading_waveform">Loading waveform…</string>
+    <string name="audio_attached_label">Audio attached</string>
+    <string name="audio_no_track_video">This video has no audio track.</string>
+    <string name="audio_picker_unavailable">Unable to open the audio file picker.</string>
+
+    <!-- Text Editor -->
+    <string name="text_add">Add Text</string>
+    <string name="text_edit">Edit Text</string>
+    <string name="text_edit_layers_desc">Edit text layers</string>
+    <string name="text_delete_layer_desc">Delete text layer</string>
+    <string name="text_done_editing_desc">Done editing text</string>
+    <string name="text_layer_deleted">Text layer deleted</string>
+    <string name="text_placeholder">Text (supports multiple lines)</string>
+    <string name="text_color_tab">Color</string>
+    <string name="text_font_tab">Font</string>
+    <string name="text_effects_tab">Effects</string>
+    <string name="text_style_title">Text Style</string>
+    <string name="text_size">Text Scale</string>
+    <string name="text_weight_format">Weight: %1$s</string>
+    <string name="text_typeface">Typeface</string>
+    <string name="text_system_default">System Default</string>
+    <string name="text_color_label">Text Color</string>
+    <string name="text_outline_width">Border Thickness</string>
+    <string name="text_outline_color">Border Color</string>
+    <string name="text_drop_shadow">Drop Shadow</string>
+    <string name="text_drop_shadow_subtitle">Adds soft contrast behind text</string>
+    <string name="text_letter_spacing">Letter Spacing</string>
+    <string name="text_px_format">%1$d px</string>
+    <string name="text_import_font">Import Font</string>
+    <string name="text_font_imported">Font imported: %1$s</string>
+    <string name="text_font_import_failed">Failed to Import Font</string>
+    <string name="text_font_import_failed_message">Use a valid .ttf or .otf file.</string>
+    <string name="text_drag_to_delete">Drag to delete</string>
+    <string name="text_release_to_delete">Release to delete</string>
 </resources>
