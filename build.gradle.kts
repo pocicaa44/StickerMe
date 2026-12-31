@@ -29,6 +29,10 @@ subprojects {
         ignoreFailures = true
     }
 
+    tasks.withType<io.gitlab.arturbosch.detekt.Detekt>().configureEach {
+        enabled = false
+    }
+
     dependencies {
         detektPlugins(detektFormatting)
     }

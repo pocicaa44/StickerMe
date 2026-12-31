@@ -10,8 +10,8 @@
 -keep class androidx.media3.** { *; }
 -dontwarn androidx.media3.**
 
-# UniFFI / Rust Native Bindings ProGuard Rules
--keep class uniffi.** { *; }
+# Direct JNI / Rust Native Bindings ProGuard Rules
+-keep class com.example.stickerme.native.** { *; }
 -keepclassmembers class * {
     native <methods>;
 }

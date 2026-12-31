@@ -1,10 +1,13 @@
 <resources>
     <string name="app_name">Sticker Me</string>
-    <string name="title">This is just a template</string>
-    <string name="description">You can compute a factorial using the library-kotlin module. The result will be also shown in a notification using the library-android module.</string>
-    <string name="factorial_hint">Insert a number to compute his factorial</string>
-    <string name="compute">Compute</string>
-    <string name="notification_title">The Result is: %s</string>
-    <string name="please_enter_a_number">Please Enter a Number</string>
-    <string name="compose_version">In Compose</string>
+    <string name="video_max_duration">Video maksimal 30 menit</string>
+    <string name="video_read_error">Video tidak dapat dibaca atau file rusak.</string>
+    <string name="pick_another_video">Pilih Video Lain</string>
+    <string name="fab_static_image">Gambar Statis</string>
+    <string name="fab_animated_video">Video Animasi</string>
+    <string name="fab_audio_sticker">Stiker Audio</string>
+    <string name="fab_create_pack">Buat Pack Baru</string>
+    <string name="export_to_whatsapp">Ekspor WA</string>
+    <string name="empty_packs_title">Belum ada pack stiker</string>
+    <string name="empty_packs_subtitle">Buat pack pertamamu untuk mulai merancang stiker statis, animasi, dan audio.</string>
 </resources>

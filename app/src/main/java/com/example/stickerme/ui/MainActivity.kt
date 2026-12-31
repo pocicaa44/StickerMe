@@ -1,336 +1,1604 @@
 package com.example.stickerme.ui
 
-import android.content.Intent
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.media.MediaPlayer
+import android.content.Context
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Bundle
-import android.view.ViewGroup
-import android.widget.FrameLayout
-import android.widget.VideoView
-import androidx.media3.common.MediaItem
-import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.ui.PlayerView
+import android.provider.OpenableColumns
+import android.util.Log
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTransformGestures
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesomeMotion
+import androidx.compose.material.icons.rounded.Collections
+import androidx.compose.material.icons.rounded.CreateNewFolder
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.FontDownload
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.stickerme.R
 import com.example.stickerme.data.StickerItem
 import com.example.stickerme.data.StickerPack
 import com.example.stickerme.data.StickerRepository
-import com.example.stickerme.engine.StickerTextRenderer
-import com.example.stickerme.engine.TextConfig
-import com.example.stickerme.ui.editor.VideoTrimScreen
+import com.example.stickerme.engine.StickerAudioPlayer
+import com.example.stickerme.ui.components.AnimatedStickerPreview
+import com.example.stickerme.ui.components.ExpressiveConfirmDialog
+import com.example.stickerme.ui.components.ExpressiveValidationAlertDialog
+import com.example.stickerme.ui.components.PackMetaBadge
+import com.example.stickerme.ui.components.PillsUpFabMenu
+import com.example.stickerme.ui.components.PillsUpOption
+import com.example.stickerme.ui.components.ProvideStickerImageLoader
+import com.example.stickerme.ui.components.RenamePackDialog
+import com.example.stickerme.ui.components.StickerImageLoader
+import com.example.stickerme.ui.editor.ImageEditorScreen
 import com.example.stickerme.ui.editor.VideoEditorScreen
-import com.example.stickerme.ui.editor.TextLayerState
+import com.example.stickerme.ui.theme.StickerMeTheme
+import com.example.stickerme.utils.DurationValidator
+import com.example.stickerme.utils.ExportResult
+import com.example.stickerme.utils.InstalledWhatsAppTarget
+import com.example.stickerme.utils.WhatsAppExporter
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
-import java.util.UUID
-import kotlin.math.abs
+import java.util.Locale
+
+private const val TAG = "MainActivity"
+
+private enum class StickerPickKind {
+    STATIC_IMAGE,
+    ANIMATED_VIDEO,
+    AUDIO_STICKER
+}
+
+private sealed class ActiveEditor {
+    abstract val packId: String
+
+    data class Image(override val packId: String, val imageUri: Uri) : ActiveEditor()
+    data class Video(override val packId: String, val videoUri: Uri) : ActiveEditor()
+}
+
+@Immutable
+private data class NoticeDialogState(
+    val title: String,
+    val message: String? = null,
+    val reasons: List<String> = emptyList(),
+    val confirmText: String = "OK",
+    val dismissText: String? = null,
+    val onConfirm: (() -> Unit)? = null
+)
+
+@Immutable
+private data class PackTypeMeta(
+    val label: String,
+    val isMixed: Boolean,
+    val isAnimated: Boolean,
+    val isEmpty: Boolean
+)
+
+private fun packTypeMeta(pack: StickerPack): PackTypeMeta = when {
+    pack.stickers.isEmpty() -> PackTypeMeta(
+        label = "Kosong",
+        isMixed = false,
+        isAnimated = false,
+        isEmpty = true
+    )
+    pack.isMixedPack -> PackTypeMeta(
+        label = "Campuran",
+        isMixed = true,
+        isAnimated = true,
+        isEmpty = false
+    )
+    pack.isEffectivelyAnimated -> PackTypeMeta(
+        label = "Animasi",
+        isMixed = false,
+        isAnimated = true,
+        isEmpty = false
+    )
+    else -> PackTypeMeta(
+        label = "Statis",
+        isMixed = false,
+        isAnimated = false,
+        isEmpty = false
+    )
+}
 
 class MainActivity : ComponentActivity() {
     private lateinit var repository: StickerRepository
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         repository = StickerRepository(this)
-
-        WindowCompat.getInsetsController(window, window.decorView).apply {
-            isAppearanceLightStatusBars = false
-            isAppearanceLightNavigationBars = false
-        }
+        StickerImageLoader.installSingleton(this)
 
         setContent {
-            MaterialTheme(
-                colorScheme = darkColorScheme(
-                    primary = Color(0xFFD0BCFF),
-                    onPrimary = Color(0xFF381E72),
-                    primaryContainer = Color(0xFF4F378B),
-                    onPrimaryContainer = Color(0xFFEADDFF),
-                    secondary = Color(0xFFCCC2DC),
-                    surface = Color(0xFF121212),
-                    onSurface = Color(0xFFE6E1E5),
-                    background = Color(0xFF121212),
-                    onBackground = Color(0xFFE6E1E5)
-                )
-            ) {
-                Surface(
-                    modifier = Modifier.fillMaxSize(),
-                    color = MaterialTheme.colorScheme.background
-                ) {
-                    MainAppNav(repository)
+            val darkTheme = isSystemInDarkTheme()
+            val view = LocalView.current
+            if (!view.isInEditMode) {
+                SideEffect {
+                    val controller = WindowCompat.getInsetsController(window, view)
+                    controller.isAppearanceLightStatusBars = !darkTheme
+                    controller.isAppearanceLightNavigationBars = !darkTheme
+                }
+            }
+
+            StickerMeTheme(darkTheme = darkTheme) {
+                ProvideStickerImageLoader {
+                    Surface(
+                        modifier = Modifier.fillMaxSize(),
+                        color = MaterialTheme.colorScheme.background
+                    ) {
+                        MainAppNav(repository = repository)
+                    }
                 }
             }
         }
     }
 }
 
-enum class StickerEditorMode { IMAGE, TRIM, EDIT_VIDEO }
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MainAppNav(repository: StickerRepository) {
-    var packs by remember { mutableStateOf(repository.getStickerPacks()) }
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    val audioPlayer = remember(context.applicationContext) {
+        StickerAudioPlayer(context.applicationContext)
+    }
+    val playingStickerId by audioPlayer.currentlyPlayingId.collectAsState()
+    val isAudioPlaying by audioPlayer.isPlaying.collectAsState()
+    val audioLastError by audioPlayer.lastError.collectAsState()
+
+    var packs by remember { mutableStateOf<List<StickerPack>>(emptyList()) }
+    var isLoadingPacks by remember { mutableStateOf(true) }
+    var loadError by remember { mutableStateOf<String?>(null) }
     var selectedPack by remember { mutableStateOf<StickerPack?>(null) }
-    var isEditingSticker by remember { mutableStateOf(false) }
-    var stickerEditorMode by remember { mutableStateOf<StickerEditorMode?>(null) }
+    var activeEditor by remember { mutableStateOf<ActiveEditor?>(null) }
 
-    var draftVideoUri by remember { mutableStateOf<Uri?>(null) }
-    var draftTrimStartMs by remember { mutableLongStateOf(0L) }
-    var draftTrimEndMs by remember { mutableLongStateOf(10000L) }
-    var draftUseAudio by remember { mutableStateOf(true) }
-
+    var isFabMenuExpanded by remember { mutableStateOf(false) }
     var showCreatePackDialog by remember { mutableStateOf(false) }
+    var createPackPendingKind by remember { mutableStateOf<StickerPickKind?>(null) }
+
     var showAddFontDialog by remember { mutableStateOf(false) }
-    var showMediaTypeDialog by remember { mutableStateOf(false) }
+    var showPackMenu by remember { mutableStateOf(false) }
+    var packToRename by remember { mutableStateOf<StickerPack?>(null) }
+    var packToDelete by remember { mutableStateOf<StickerPack?>(null) }
+    var stickerToDelete by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var viewingSticker by remember { mutableStateOf<StickerItem?>(null) }
+
+    var pendingPickPackId by remember { mutableStateOf<String?>(null) }
+    var pendingPickKind by remember { mutableStateOf<StickerPickKind?>(null) }
+    var packChooserKind by remember { mutableStateOf<StickerPickKind?>(null) }
+    var isInspectingVideo by remember { mutableStateOf(false) }
+    var isExporting by remember { mutableStateOf(false) }
+
+    var noticeDialog by remember { mutableStateOf<NoticeDialogState?>(null) }
+    var exportTargetsToChoose by remember { mutableStateOf<List<InstalledWhatsAppTarget>?>(null) }
+    var packPendingExport by remember { mutableStateOf<StickerPack?>(null) }
 
     fun refresh() {
-        packs = repository.getStickerPacks()
-        selectedPack?.let { current ->
-            selectedPack = packs.find { it.identifier == current.identifier }
+        scope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                repository.getStickerPacksResult()
+            }
+            isLoadingPacks = false
+            loaded.onSuccess { list ->
+                packs = list
+                loadError = null
+                selectedPack?.let { current ->
+                    selectedPack = list.firstOrNull { it.identifier == current.identifier }
+                }
+                viewingSticker?.let { currentSticker ->
+                    val currentPack = selectedPack
+                    viewingSticker = currentPack?.stickers?.firstOrNull { it.id == currentSticker.id }
+                }
+            }.onFailure { err ->
+                loadError = repository.lastLoadError ?: err.message ?: "Gagal memuat data pack stiker."
+                Log.e(TAG, "Failed to reload sticker packs", err)
+            }
         }
     }
 
-    Scaffold(
-        topBar = {
-            if (!isEditingSticker) {
-                TopAppBar(
-                    title = { Text("Sticker Me", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface) },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        titleContentColor = MaterialTheme.colorScheme.onSurface,
-                        actionIconContentColor = MaterialTheme.colorScheme.onSurface
+    LaunchedEffect(audioLastError) {
+        val err = audioLastError
+        if (!err.isNullOrBlank()) {
+            Log.e(TAG, "Audio preview error: $err")
+            snackbarHostState.showSnackbar("Audio gagal diputar: $err")
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, audioPlayer) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_STOP -> audioPlayer.stop()
+                Lifecycle.Event.ON_RESUME -> refresh()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            audioPlayer.release()
+        }
+    }
+
+    val exportLauncher = WhatsAppExporter.rememberExportLauncher { result ->
+        isExporting = false
+        when (result) {
+            is ExportResult.Success -> {
+                scope.launch {
+                    snackbarHostState.showSnackbar("Pack berhasil dikirim ke WhatsApp!")
+                }
+            }
+            is ExportResult.ValidationFailed -> {
+                noticeDialog = NoticeDialogState(
+                    title = "Belum Siap Ekspor",
+                    message = "Perbaiki hal berikut sebelum mengekspor ke WhatsApp:",
+                    reasons = result.reasons
+                )
+            }
+            is ExportResult.WhatsAppRejected -> {
+                Log.e(TAG, "WhatsApp rejected pack: ${result.message}")
+                noticeDialog = NoticeDialogState(
+                    title = "Ditolak oleh WhatsApp",
+                    message = result.message
+                )
+            }
+            is ExportResult.Cancelled -> {
+                scope.launch {
+                    snackbarHostState.showSnackbar("Ekspor dibatalkan.")
+                }
+            }
+            is ExportResult.NoWhatsAppInstalled -> {
+                noticeDialog = NoticeDialogState(
+                    title = "WhatsApp Tidak Ditemukan",
+                    message = "Install WhatsApp atau WhatsApp Business untuk menambahkan pack stiker ini."
+                )
+            }
+            is ExportResult.Error -> {
+                Log.e(TAG, "Export error: ${result.message}")
+                noticeDialog = NoticeDialogState(
+                    title = "Gagal Ekspor",
+                    message = result.message
+                )
+            }
+        }
+    }
+
+    fun startExport(pack: StickerPack) {
+        audioPlayer.stop()
+        val targets = WhatsAppExporter.getInstalledTargets(context)
+        when {
+            targets.isEmpty() -> {
+                noticeDialog = NoticeDialogState(
+                    title = "WhatsApp Tidak Ditemukan",
+                    message = "Install WhatsApp atau WhatsApp Business untuk mengekspor pack stiker."
+                )
+            }
+            targets.size > 1 -> {
+                packPendingExport = pack
+                exportTargetsToChoose = targets
+            }
+            else -> {
+                isExporting = true
+                exportLauncher(pack, targets.first().packageName)
+            }
+        }
+    }
+
+    val imagePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        val targetPackId = pendingPickPackId
+        if (uri != null && targetPackId != null) {
+            audioPlayer.stop()
+            activeEditor = ActiveEditor.Image(packId = targetPackId, imageUri = uri)
+        }
+    }
+
+    val videoPickerHolder = remember {
+        object {
+            var launch: ((PickVisualMediaRequest) -> Unit)? = null
+        }
+    }
+
+    fun openVideoPicker(packId: String, kind: StickerPickKind) {
+        pendingPickPackId = packId
+        pendingPickKind = kind
+        if (kind == StickerPickKind.AUDIO_STICKER) {
+            scope.launch {
+                snackbarHostState.showSnackbar(
+                    "Pilih video bersuara (maks 30 menit). Aktifkan 'Gunakan Audio' di editor."
+                )
+            }
+        }
+        videoPickerHolder.launch?.invoke(
+            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+        )
+    }
+
+    val videoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        val targetPackId = pendingPickPackId
+        val kind = pendingPickKind ?: StickerPickKind.ANIMATED_VIDEO
+        if (uri != null && targetPackId != null) {
+            isInspectingVideo = true
+            scope.launch {
+                val durationResult = probeVideoDurationMs(context, uri)
+                isInspectingVideo = false
+                durationResult.onSuccess { durationMs ->
+                    if (durationMs > DurationValidator.MAX_SOURCE_VIDEO_DURATION_MS) {
+                        noticeDialog = NoticeDialogState(
+                            title = "Durasi Melebihi Batas",
+                            message = context.getString(R.string.video_max_duration),
+                            confirmText = context.getString(R.string.pick_another_video),
+                            dismissText = "Tutup",
+                            onConfirm = {
+                                noticeDialog = null
+                                openVideoPicker(targetPackId, kind)
+                            }
+                        )
+                    } else {
+                        audioPlayer.stop()
+                        activeEditor = ActiveEditor.Video(packId = targetPackId, videoUri = uri)
+                    }
+                }.onFailure { err ->
+                    noticeDialog = NoticeDialogState(
+                        title = "Video Tidak Dapat Dibaca",
+                        message = err.message ?: context.getString(R.string.video_read_error),
+                        confirmText = context.getString(R.string.pick_another_video),
+                        dismissText = "Tutup",
+                        onConfirm = {
+                            noticeDialog = null
+                            openVideoPicker(targetPackId, kind)
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    SideEffect {
+        videoPickerHolder.launch = { request -> videoPickerLauncher.launch(request) }
+    }
+
+    fun requestPickForPack(pack: StickerPack, kind: StickerPickKind) {
+        if (pack.stickers.size >= StickerRepository.MAX_STICKERS_PER_PACK) {
+            noticeDialog = NoticeDialogState(
+                title = "Pack Sudah Penuh",
+                message = "Pack '${pack.name}' sudah mencapai batas maksimal " +
+                    "${StickerRepository.MAX_STICKERS_PER_PACK} stiker."
+            )
+            return
+        }
+
+        pendingPickPackId = pack.identifier
+        pendingPickKind = kind
+        if (kind == StickerPickKind.STATIC_IMAGE) {
+            imagePickerLauncher.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+            )
+        } else {
+            openVideoPicker(pack.identifier, kind)
+        }
+    }
+
+    fun handleHomePickRequest(kind: StickerPickKind) {
+        val availablePacks = packs.filter {
+            it.stickers.size < StickerRepository.MAX_STICKERS_PER_PACK
+        }
+        when {
+            availablePacks.isEmpty() -> {
+                createPackPendingKind = kind
+                showCreatePackDialog = true
+            }
+            availablePacks.size == 1 -> {
+                val target = availablePacks.first()
+                selectedPack = target
+                requestPickForPack(target, kind)
+            }
+            else -> {
+                packChooserKind = kind
+            }
+        }
+    }
+
+    // Back stack: FAB menu (in PillsUpFabMenu) -> dialogs -> editors -> pack detail -> home
+    BackHandler(enabled = selectedPack != null && activeEditor == null && !isFabMenuExpanded) {
+        audioPlayer.stop()
+        selectedPack = null
+    }
+
+    val isEditing = activeEditor != null
+    val labelStatic = stringResource(R.string.fab_static_image)
+    val labelVideo = stringResource(R.string.fab_animated_video)
+    val labelAudio = stringResource(R.string.fab_audio_sticker)
+    val labelCreatePack = stringResource(R.string.fab_create_pack)
+
+    // Root Box wraps Scaffold so PillsUpFabMenu scrim covers TopAppBar & body completely
+    Box(modifier = Modifier.fillMaxSize()) {
+        if (isEditing) {
+            when (val editor = activeEditor) {
+                is ActiveEditor.Image -> {
+                    ImageEditorScreen(
+                        imageUri = editor.imageUri,
+                        packId = editor.packId,
+                        repository = repository,
+                        onSaved = { updatedPack ->
+                            activeEditor = null
+                            selectedPack = updatedPack
+                            refresh()
+                            scope.launch {
+                                snackbarHostState.showSnackbar("Stiker berhasil disimpan!")
+                            }
+                        },
+                        onCancel = { activeEditor = null }
+                    )
+                }
+                is ActiveEditor.Video -> {
+                    VideoEditorScreen(
+                        videoUri = editor.videoUri,
+                        packId = editor.packId,
+                        repository = repository,
+                        onSaved = { updatedPack ->
+                            activeEditor = null
+                            selectedPack = updatedPack
+                            refresh()
+                            scope.launch {
+                                snackbarHostState.showSnackbar("Stiker berhasil disimpan!")
+                            }
+                        },
+                        onCancel = { activeEditor = null },
+                        onPickAnotherVideo = {
+                            openVideoPicker(
+                                editor.packId,
+                                pendingPickKind ?: StickerPickKind.ANIMATED_VIDEO
+                            )
+                        }
+                    )
+                }
+                null -> Unit
+            }
+        } else {
+            val currentPack = selectedPack
+            Scaffold(
+                snackbarHost = {
+                    SnackbarHost(
+                        hostState = snackbarHostState,
+                        modifier = Modifier.padding(bottom = 84.dp)
+                    )
+                },
+                containerColor = MaterialTheme.colorScheme.background,
+                topBar = {
+                    if (currentPack == null) {
+                        TopAppBar(
+                            title = {
+                                Column {
+                                    Text(
+                                        text = stringResource(R.string.app_name),
+                                        style = MaterialTheme.typography.titleLarge.copy(
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    )
+                                    Text(
+                                        text = "${packs.size} pack lokal",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            },
+                            actions = {
+                                IconButton(onClick = { showAddFontDialog = true }) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.FontDownload,
+                                        contentDescription = "Kelola font kustom"
+                                    )
+                                }
+                            },
+                            colors = TopAppBarDefaults.topAppBarColors(
+                                containerColor = MaterialTheme.colorScheme.surface,
+                                titleContentColor = MaterialTheme.colorScheme.onSurface
+                            )
+                        )
+                    } else {
+                        TopAppBar(
+                            navigationIcon = {
+                                IconButton(
+                                    onClick = {
+                                        audioPlayer.stop()
+                                        isFabMenuExpanded = false
+                                        selectedPack = null
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                        contentDescription = "Kembali"
+                                    )
+                                }
+                            },
+                            title = {
+                                Column {
+                                    Text(
+                                        text = currentPack.name,
+                                        style = MaterialTheme.typography.titleLarge.copy(
+                                            fontWeight = FontWeight.Bold
+                                        ),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "Oleh ${currentPack.publisher}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            },
+                            actions = {
+                                FilledTonalButton(
+                                    onClick = { startExport(currentPack) },
+                                    enabled = !isExporting,
+                                    shape = RoundedCornerShape(12.dp),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                    modifier = Modifier.padding(end = 4.dp)
+                                ) {
+                                    if (isExporting) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(16.dp),
+                                            strokeWidth = 2.dp
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Share,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = stringResource(R.string.export_to_whatsapp),
+                                        style = MaterialTheme.typography.labelLarge
+                                    )
+                                }
+                                Box {
+                                    IconButton(onClick = { showPackMenu = true }) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.MoreVert,
+                                            contentDescription = "Opsi pack"
+                                        )
+                                    }
+                                    DropdownMenu(
+                                        expanded = showPackMenu,
+                                        onDismissRequest = { showPackMenu = false }
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = { Text("Ubah Nama Pack") },
+                                            leadingIcon = {
+                                                Icon(Icons.Rounded.Edit, contentDescription = null)
+                                            },
+                                            onClick = {
+                                                showPackMenu = false
+                                                packToRename = currentPack
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Kelola Font Kustom") },
+                                            leadingIcon = {
+                                                Icon(Icons.Rounded.FontDownload, contentDescription = null)
+                                            },
+                                            onClick = {
+                                                showPackMenu = false
+                                                showAddFontDialog = true
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    "Hapus Pack",
+                                                    color = MaterialTheme.colorScheme.error
+                                                )
+                                            },
+                                            leadingIcon = {
+                                                Icon(
+                                                    Icons.Rounded.Delete,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.error
+                                                )
+                                            },
+                                            onClick = {
+                                                showPackMenu = false
+                                                packToDelete = currentPack
+                                            }
+                                        )
+                                    }
+                                }
+                            },
+                            colors = TopAppBarDefaults.topAppBarColors(
+                                containerColor = MaterialTheme.colorScheme.surface,
+                                titleContentColor = MaterialTheme.colorScheme.onSurface
+                            )
+                        )
+                    }
+                }
+            ) { innerPadding ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                ) {
+                    if (currentPack == null) {
+                        HomeScreen(
+                            packs = packs,
+                            isLoading = isLoadingPacks,
+                            loadError = loadError,
+                            onRetryLoad = { refresh() },
+                            onPackClick = { pack ->
+                                audioPlayer.stop()
+                                isFabMenuExpanded = false
+                                selectedPack = pack
+                            },
+                            onRenamePackClick = { pack -> packToRename = pack },
+                            onDeletePackClick = { pack -> packToDelete = pack },
+                            onCreatePackClick = {
+                                createPackPendingKind = null
+                                showCreatePackDialog = true
+                            }
+                        )
+                    } else {
+                        PackDetailScreen(
+                            pack = currentPack,
+                            playingStickerId = playingStickerId,
+                            isAudioPlaying = isAudioPlaying,
+                            onRenamePackClick = { packToRename = currentPack },
+                            onStickerClick = { sticker -> viewingSticker = sticker },
+                            onToggleAudio = { sticker ->
+                                val audioPath = sticker.audioPath
+                                if (sticker.hasAudio && !audioPath.isNullOrBlank()) {
+                                    audioPlayer.togglePlay(
+                                        stickerId = sticker.id,
+                                        audioPath = audioPath,
+                                        loop = true
+                                    )
+                                }
+                            },
+                            onDeleteStickerClick = { stickerId ->
+                                stickerToDelete = currentPack.identifier to stickerId
+                            }
+                        )
+                    }
+                }
+            }
+
+            // Pills Up FAB Menu overlaid directly on root Box (NEVER inside Scaffold FAB slot!)
+            val fabOptions = if (currentPack == null) {
+                listOf(
+                    PillsUpOption(
+                        id = "create_pack",
+                        label = labelCreatePack,
+                        icon = Icons.Rounded.CreateNewFolder,
+                        onClick = {
+                            createPackPendingKind = null
+                            showCreatePackDialog = true
+                        }
                     ),
-                    actions = {
-                        IconButton(onClick = { showAddFontDialog = true }) {
-                            Icon(
-                                Icons.Default.Add,
-                                contentDescription = "Add Font",
-                                tint = MaterialTheme.colorScheme.onSurface
+                    PillsUpOption(
+                        id = "static_image",
+                        label = labelStatic,
+                        icon = Icons.Rounded.Image,
+                        onClick = { handleHomePickRequest(StickerPickKind.STATIC_IMAGE) }
+                    ),
+                    PillsUpOption(
+                        id = "animated_video",
+                        label = labelVideo,
+                        icon = Icons.Rounded.Videocam,
+                        onClick = { handleHomePickRequest(StickerPickKind.ANIMATED_VIDEO) }
+                    ),
+                    PillsUpOption(
+                        id = "audio_sticker",
+                        label = labelAudio,
+                        icon = Icons.Rounded.GraphicEq,
+                        onClick = { handleHomePickRequest(StickerPickKind.AUDIO_STICKER) }
+                    )
+                )
+            } else {
+                listOf(
+                    PillsUpOption(
+                        id = "static_image",
+                        label = labelStatic,
+                        icon = Icons.Rounded.Image,
+                        onClick = { requestPickForPack(currentPack, StickerPickKind.STATIC_IMAGE) }
+                    ),
+                    PillsUpOption(
+                        id = "animated_video",
+                        label = labelVideo,
+                        icon = Icons.Rounded.Videocam,
+                        onClick = { requestPickForPack(currentPack, StickerPickKind.ANIMATED_VIDEO) }
+                    ),
+                    PillsUpOption(
+                        id = "audio_sticker",
+                        label = labelAudio,
+                        icon = Icons.Rounded.GraphicEq,
+                        onClick = { requestPickForPack(currentPack, StickerPickKind.AUDIO_STICKER) }
+                    )
+                )
+            }
+
+            PillsUpFabMenu(
+                expanded = isFabMenuExpanded,
+                onExpandedChange = { isFabMenuExpanded = it },
+                options = fabOptions,
+                fabContentDescription = if (currentPack == null) {
+                    "Menu buat pack atau stiker"
+                } else {
+                    "Menu tambah stiker"
+                }
+            )
+        }
+
+        if (isInspectingVideo) {
+            AlertDialog(
+                onDismissRequest = {},
+                title = { Text("Memeriksa Video") },
+                text = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(28.dp))
+                        Text("Membaca durasi video...")
+                    }
+                },
+                confirmButton = {},
+                shape = MaterialTheme.shapes.extraLarge,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+            )
+        }
+    }
+
+    // Enlarged Sticker Detail Modal
+    val detailSticker = viewingSticker
+    val detailPack = selectedPack
+    if (detailSticker != null && detailPack != null) {
+        val isThisPlaying = isAudioPlaying && playingStickerId == detailSticker.id
+        AlertDialog(
+            onDismissRequest = { viewingSticker = null },
+            title = {
+                Text(
+                    text = "Detail Stiker",
+                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold)
+                )
+            },
+            text = {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    val previewShape = RoundedCornerShape(12.dp)
+                    Box(
+                        modifier = Modifier
+                            .size(220.dp)
+                            .clip(previewShape)
+                            .background(MaterialTheme.colorScheme.surfaceContainer)
+                            .border(
+                                width = 1.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+                                shape = previewShape
+                            )
+                            .padding(4.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        AnimatedStickerPreview(
+                            filePath = detailSticker.filePath,
+                            contentDescription = "Pratinjau stiker ${detailSticker.emojis.joinToString(" ")}",
+                            cacheBustToken = detailPack.imageDataVersion,
+                            modifier = Modifier.fillMaxSize(),
+                            errorLabel = "File hilang"
+                        )
+                    }
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        PackMetaBadge(
+                            text = if (detailSticker.isAnimated) "Animasi" else "Statis",
+                            containerColor = if (detailSticker.isAnimated) {
+                                MaterialTheme.colorScheme.tertiaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.secondaryContainer
+                            },
+                            contentColor = if (detailSticker.isAnimated) {
+                                MaterialTheme.colorScheme.onTertiaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSecondaryContainer
+                            },
+                            icon = if (detailSticker.isAnimated) {
+                                Icons.Rounded.AutoAwesomeMotion
+                            } else {
+                                Icons.Rounded.Image
+                            }
+                        )
+                        if (detailSticker.emojis.isNotEmpty()) {
+                            PackMetaBadge(
+                                text = detailSticker.emojis.joinToString(" "),
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                contentColor = MaterialTheme.colorScheme.onSurface
                             )
                         }
                     }
-                )
-            }
-        },
-        floatingActionButton = {
-            if (!isEditingSticker) {
-                if (selectedPack == null) {
-                    FloatingActionButton(onClick = { showCreatePackDialog = true }) {
-                        Icon(Icons.Default.Add, contentDescription = "Create Pack")
-                    }
-                } else {
-                    FloatingActionButton(onClick = { showMediaTypeDialog = true }) {
-                        Icon(Icons.Default.Edit, contentDescription = "Add Sticker")
-                    }
-                }
-            }
-        }
-    ) { padding ->
-        Box(modifier = Modifier.padding(if (isEditingSticker) PaddingValues(0.dp) else padding)) {
-            if (selectedPack == null) {
-                HomeScreen(
-                    packs = packs,
-                    onPackClick = { selectedPack = it },
-                    onCreatePackClick = { showCreatePackDialog = true }
-                )
-            } else if (!isEditingSticker) {
-                PackDetailScreen(
-                    pack = selectedPack!!,
-                    onBack = { selectedPack = null },
-                    onAddSticker = { showMediaTypeDialog = true },
-                    onDeleteSticker = { stickerId ->
-                        val updatedStickers = selectedPack!!.stickers.filter { it.id != stickerId }.toMutableList()
-                        val updatedPack = selectedPack!!.copy(stickers = updatedStickers)
-                        repository.updateStickerPack(updatedPack)
-                        refresh()
-                    },
-                    onExportToWhatsApp = { context ->
-                        exportToWhatsApp(context, selectedPack!!)
-                    }
-                )
-            } else {
-                when (stickerEditorMode) {
-                    StickerEditorMode.IMAGE -> {
-                        com.example.stickerme.ui.editor.ImageEditorScreen(
-                            repository = repository,
-                            pack = selectedPack!!,
-                            onSaveSticker = { newSticker ->
-                                selectedPack!!.stickers.add(newSticker)
-                                repository.updateStickerPack(selectedPack!!)
-                                isEditingSticker = false
-                                refresh()
-                            },
-                            onCancel = { isEditingSticker = false }
-                        )
-                    }
-                    StickerEditorMode.TRIM -> {
-                        VideoTrimScreen(
-                            onNext = { uri, startMs, endMs, audio ->
-                                draftVideoUri = uri
-                                draftTrimStartMs = startMs
-                                draftTrimEndMs = endMs
-                                draftUseAudio = audio
-                                stickerEditorMode = StickerEditorMode.EDIT_VIDEO
-                            },
-                            onCancel = { isEditingSticker = false }
-                        )
-                    }
-                    StickerEditorMode.EDIT_VIDEO -> {
-                        VideoEditorScreen(
-                            videoUri = draftVideoUri,
-                            trimStartMs = draftTrimStartMs,
-                            trimEndMs = draftTrimEndMs,
-                            initialAudio = draftUseAudio,
-                            pack = selectedPack!!,
-                            onSaveSticker = { newSticker ->
-                                selectedPack!!.stickers.add(newSticker)
-                                repository.updateStickerPack(selectedPack!!)
-                                isEditingSticker = false
-                                refresh()
-                            },
-                            onBackToTrim = { stickerEditorMode = StickerEditorMode.TRIM },
-                            onCancel = { isEditingSticker = false }
-                        )
-                    }
-                    null -> {}
-                }
-            }
-        }
 
-        if (showMediaTypeDialog) {
-            AlertDialog(
-                onDismissRequest = { showMediaTypeDialog = false },
-                title = { Text("Choose Sticker Type") },
-                text = { Text("Select media type for your new WhatsApp sticker:") },
-                confirmButton = {
-                    Button(onClick = {
-                        showMediaTypeDialog = false
-                        stickerEditorMode = StickerEditorMode.IMAGE
-                        isEditingSticker = true
-                    }) {
-                        Text("Static Image Sticker")
+                    val sizeKb by produceState<Long?>(
+                        initialValue = null,
+                        detailSticker.filePath,
+                        detailPack.imageDataVersion
+                    ) {
+                        value = withContext(Dispatchers.IO) {
+                            val f = File(detailSticker.filePath)
+                            if (f.exists()) f.length() / 1024L else null
+                        }
                     }
-                },
-                dismissButton = {
-                    TextButton(onClick = {
-                        showMediaTypeDialog = false
-                        stickerEditorMode = StickerEditorMode.TRIM
-                        isEditingSticker = true
-                    }) {
-                        Text("Animated / Video Sticker")
-                    }
-                }
-            )
-        }
-
-        if (showCreatePackDialog) {
-            CreatePackDialog(
-                onDismiss = { showCreatePackDialog = false },
-                onCreate = { name, author ->
-                    val id = UUID.randomUUID().toString()
-                    val trayFile = File(repository.getFontsDir(), "${id}_tray.webp").absolutePath
-                    val bmp = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888)
-                    bmp.eraseColor(android.graphics.Color.BLUE)
-                    StickerTextRenderer.saveBitmapToWebp(bmp, trayFile)
-
-                    val newPack = StickerPack(
-                        identifier = id,
-                        name = name,
-                        publisher = author,
-                        trayImageFile = trayFile
+                    Text(
+                        text = buildString {
+                            append("Pack: ${detailPack.name}")
+                            if (sizeKb != null) append(" • ${sizeKb} KB")
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    repository.addStickerPack(newPack)
-                    showCreatePackDialog = false
-                    refresh()
-                }
-            )
-        }
 
-        if (showAddFontDialog) {
-            AddFontDialog(
-                repository = repository,
-                onDismiss = { showAddFontDialog = false }
-            )
-        }
+                    if (detailSticker.hasAudio && !detailSticker.audioPath.isNullOrBlank()) {
+                        FilledTonalButton(
+                            onClick = {
+                                audioPlayer.togglePlay(
+                                    stickerId = detailSticker.id,
+                                    audioPath = detailSticker.audioPath,
+                                    loop = true
+                                )
+                            },
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isThisPlaying) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            val durLabel = if (detailSticker.audioDurationMs > 0L) {
+                                String.format(
+                                    Locale.US,
+                                    " (%.1fs)",
+                                    detailSticker.audioDurationMs / 1000f
+                                )
+                            } else {
+                                ""
+                            }
+                            Text(if (isThisPlaying) "Hentikan Audio$durLabel" else "Putar Audio$durLabel")
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { viewingSticker = null },
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text("Tutup")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        stickerToDelete = detailPack.identifier to detailSticker.id
+                        viewingSticker = null
+                    },
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text("Hapus", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            shape = MaterialTheme.shapes.extraLarge,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+        )
     }
+
+    // Delete Sticker Confirmation
+    val pendingDeleteSticker = stickerToDelete
+    if (pendingDeleteSticker != null) {
+        ExpressiveConfirmDialog(
+            title = "Hapus Stiker?",
+            message = "Stiker ini (dan audio pendampingnya jika ada) akan dihapus permanen dari pack.",
+            confirmText = "Hapus",
+            isDestructive = true,
+            onConfirm = {
+                val (packId, stickerId) = pendingDeleteSticker
+                if (playingStickerId == stickerId) {
+                    audioPlayer.stop()
+                }
+                stickerToDelete = null
+                scope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        repository.deleteSticker(packId, stickerId)
+                    }
+                    result
+                        .onSuccess { updatedPack ->
+                            selectedPack = updatedPack
+                            refresh()
+                            snackbarHostState.showSnackbar("Stiker dihapus.")
+                        }
+                        .onFailure { err ->
+                            Log.e(TAG, "Failed to delete sticker '$stickerId'", err)
+                            noticeDialog = NoticeDialogState(
+                                title = "Gagal Menghapus Stiker",
+                                message = err.message ?: "Terjadi kesalahan saat menghapus stiker."
+                            )
+                        }
+                }
+            },
+            onDismiss = { stickerToDelete = null }
+        )
+    }
+
+    // Rename Pack Dialog
+    val pendingRenamePack = packToRename
+    if (pendingRenamePack != null) {
+        RenamePackDialog(
+            initialName = pendingRenamePack.name,
+            onDismiss = { packToRename = null },
+            onConfirm = { newName ->
+                val trimmed = newName.trim()
+                if (trimmed == pendingRenamePack.name) {
+                    packToRename = null
+                    return@RenamePackDialog
+                }
+                scope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        repository.renamePack(pendingRenamePack.identifier, trimmed)
+                    }
+                    result
+                        .onSuccess { updatedPack ->
+                            if (selectedPack?.identifier == updatedPack.identifier) {
+                                selectedPack = updatedPack
+                            }
+                            packToRename = null
+                            refresh()
+                            snackbarHostState.showSnackbar("Nama pack diperbarui.")
+                        }
+                        .onFailure { err ->
+                            Log.e(TAG, "Failed to rename pack '${pendingRenamePack.identifier}'", err)
+                            noticeDialog = NoticeDialogState(
+                                title = "Gagal Mengubah Nama",
+                                message = err.message ?: "Periksa kembali nama pack."
+                            )
+                        }
+                }
+            }
+        )
+    }
+
+    // Delete Pack Confirmation
+    val pendingDeletePack = packToDelete
+    if (pendingDeletePack != null) {
+        ExpressiveConfirmDialog(
+            title = "Hapus Pack '${pendingDeletePack.name}'?",
+            message = "Seluruh ${pendingDeletePack.stickers.size} stiker di dalam pack ini akan dihapus permanen.",
+            confirmText = "Hapus Pack",
+            isDestructive = true,
+            onConfirm = {
+                audioPlayer.stop()
+                packToDelete = null
+                scope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        repository.deletePack(pendingDeletePack.identifier)
+                    }
+                    result
+                        .onSuccess {
+                            if (selectedPack?.identifier == pendingDeletePack.identifier) {
+                                selectedPack = null
+                            }
+                            refresh()
+                            snackbarHostState.showSnackbar("Pack '${pendingDeletePack.name}' dihapus.")
+                        }
+                        .onFailure { err ->
+                            Log.e(TAG, "Failed to delete pack '${pendingDeletePack.identifier}'", err)
+                            noticeDialog = NoticeDialogState(
+                                title = "Gagal Menghapus Pack",
+                                message = err.message ?: "Terjadi kesalahan saat menghapus pack."
+                            )
+                        }
+                }
+            },
+            onDismiss = { packToDelete = null }
+        )
+    }
+
+    // Create Pack Dialog
+    if (showCreatePackDialog) {
+        CreatePackDialog(
+            onDismiss = {
+                showCreatePackDialog = false
+                createPackPendingKind = null
+            },
+            onCreate = { name, author ->
+                scope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        repository.createPack(name = name, publisher = author, animated = false)
+                    }
+                    result
+                        .onSuccess { newPack ->
+                            val pendingKind = createPackPendingKind
+                            showCreatePackDialog = false
+                            createPackPendingKind = null
+                            refresh()
+                            selectedPack = newPack
+                            if (pendingKind != null) {
+                                requestPickForPack(newPack, pendingKind)
+                            }
+                        }
+                        .onFailure { err ->
+                            Log.e(TAG, "Failed to create pack", err)
+                            noticeDialog = NoticeDialogState(
+                                title = "Gagal Membuat Pack",
+                                message = err.message ?: "Periksa nama pack dan author."
+                            )
+                        }
+                }
+            }
+        )
+    }
+
+    // Pack Chooser Dialog (when picking sticker from Home screen and multiple packs have space)
+    val chooserKind = packChooserKind
+    if (chooserKind != null) {
+        val matchingPacks = packs.filter {
+            it.stickers.size < StickerRepository.MAX_STICKERS_PER_PACK
+        }
+        AlertDialog(
+            onDismissRequest = { packChooserKind = null },
+            title = { Text("Pilih Pack Tujuan") },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 280.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    matchingPacks.forEach { pack ->
+                        val typeMeta = packTypeMeta(pack)
+                        Surface(
+                            onClick = {
+                                packChooserKind = null
+                                selectedPack = pack
+                                requestPickForPack(pack, chooserKind)
+                            },
+                            shape = MaterialTheme.shapes.medium,
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = pack.name,
+                                        style = MaterialTheme.typography.titleSmall.copy(
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    )
+                                    Text(
+                                        text = "${pack.stickers.size}/30 stiker • ${typeMeta.label}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                                    contentDescription = null
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        packChooserKind = null
+                        createPackPendingKind = chooserKind
+                        showCreatePackDialog = true
+                    },
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text("Buat Pack Baru")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { packChooserKind = null },
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text("Batal")
+                }
+            },
+            shape = MaterialTheme.shapes.extraLarge,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+        )
+    }
+
+    // WhatsApp Target Chooser (WhatsApp vs WhatsApp Business)
+    val targets = exportTargetsToChoose
+    val targetPack = packPendingExport
+    if (targets != null && targetPack != null) {
+        AlertDialog(
+            onDismissRequest = {
+                exportTargetsToChoose = null
+                packPendingExport = null
+            },
+            title = { Text("Pilih Aplikasi WhatsApp") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    targets.forEach { target ->
+                        Surface(
+                            onClick = {
+                                exportTargetsToChoose = null
+                                packPendingExport = null
+                                isExporting = true
+                                exportLauncher(targetPack, target.packageName)
+                            },
+                            shape = MaterialTheme.shapes.medium,
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Share,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = target.label,
+                                    style = MaterialTheme.typography.titleSmall.copy(
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        exportTargetsToChoose = null
+                        packPendingExport = null
+                    },
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text("Batal")
+                }
+            },
+            shape = MaterialTheme.shapes.extraLarge,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+        )
+    }
+
+    // Custom Fonts Dialog
+    if (showAddFontDialog) {
+        AddFontDialog(
+            repository = repository,
+            onDismiss = { showAddFontDialog = false }
+        )
+    }
+
+    // General Validation / Error Notice Dialog
+    val activeNotice = noticeDialog
+    if (activeNotice != null) {
+        ExpressiveValidationAlertDialog(
+            title = activeNotice.title,
+            message = activeNotice.message,
+            reasons = activeNotice.reasons,
+            confirmText = activeNotice.confirmText,
+            dismissText = activeNotice.dismissText,
+            onConfirm = activeNotice.onConfirm,
+            onDismiss = { noticeDialog = null },
+            icon = Icons.Rounded.WarningAmber
+        )
+    }
+}
+
+@Composable
+private fun PackTypeBadge(typeMeta: PackTypeMeta) {
+    val containerColor = when {
+        typeMeta.isEmpty -> MaterialTheme.colorScheme.surfaceContainerHigh
+        typeMeta.isMixed -> MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+        typeMeta.isAnimated -> MaterialTheme.colorScheme.tertiaryContainer
+        else -> MaterialTheme.colorScheme.secondaryContainer
+    }
+    val contentColor = when {
+        typeMeta.isEmpty -> MaterialTheme.colorScheme.onSurfaceVariant
+        typeMeta.isMixed -> MaterialTheme.colorScheme.primary
+        typeMeta.isAnimated -> MaterialTheme.colorScheme.onTertiaryContainer
+        else -> MaterialTheme.colorScheme.onSecondaryContainer
+    }
+    PackMetaBadge(
+        text = typeMeta.label,
+        containerColor = containerColor,
+        contentColor = contentColor
+    )
 }
 
 @Composable
 fun HomeScreen(
     packs: List<StickerPack>,
+    isLoading: Boolean,
+    loadError: String?,
+    onRetryLoad: () -> Unit,
     onPackClick: (StickerPack) -> Unit,
+    onRenamePackClick: (StickerPack) -> Unit,
+    onDeletePackClick: (StickerPack) -> Unit,
     onCreatePackClick: () -> Unit
 ) {
-    if (packs.isEmpty()) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("No Sticker Packs yet!", fontSize = 18.sp, fontWeight = FontWeight.Medium)
-                Spacer(modifier = Modifier.height(8.dp))
-                Button(onClick = onCreatePackClick) {
-                    Text("Create Your First Pack")
+    Column(modifier = Modifier.fillMaxSize()) {
+        if (!loadError.isNullOrBlank()) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.errorContainer,
+                contentColor = MaterialTheme.colorScheme.onErrorContainer
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(Icons.Rounded.ErrorOutline, contentDescription = null)
+                    Text(
+                        text = loadError,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(onClick = onRetryLoad) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = "Muat ulang")
+                    }
                 }
             }
         }
-    } else {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            items(packs) { pack ->
-                Card(
-                    modifier = Modifier.fillMaxWidth().clickable { onPackClick(pack) },
-                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+
+        if (isLoading && packs.isEmpty()) {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularProgressIndicator(modifier = Modifier.size(32.dp), strokeWidth = 3.dp)
+            }
+        } else if (packs.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(32.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    Box(
+                        modifier = Modifier
+                            .size(80.dp)
+                            .background(
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                shape = RoundedCornerShape(16.dp)
+                            ),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(pack.name, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                            Text("Author: ${pack.publisher}", fontSize = 14.sp, color = MaterialTheme.colorScheme.secondary)
-                            Text("${pack.stickers.size} stickers", fontSize = 12.sp, color = MaterialTheme.colorScheme.tertiary)
+                        Icon(
+                            imageVector = Icons.Rounded.Collections,
+                            contentDescription = null,
+                            modifier = Modifier.size(38.dp),
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
+                    Text(
+                        text = stringResource(R.string.empty_packs_title),
+                        style = MaterialTheme.typography.headlineSmall.copy(
+                            fontWeight = FontWeight.Bold
+                        ),
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = stringResource(R.string.empty_packs_subtitle),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Button(
+                        onClick = onCreatePackClick,
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 14.dp)
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(stringResource(R.string.fab_create_pack))
+                    }
+                }
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = 12.dp,
+                    bottom = 104.dp
+                ),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                items(
+                    items = packs,
+                    key = { it.identifier },
+                    contentType = { "pack_card" }
+                ) { pack ->
+                    PackCard(
+                        pack = pack,
+                        onClick = { onPackClick(pack) },
+                        onRenameClick = { onRenamePackClick(pack) },
+                        onDeleteClick = { onDeletePackClick(pack) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PackCard(
+    pack: StickerPack,
+    onClick: () -> Unit,
+    onRenameClick: () -> Unit,
+    onDeleteClick: () -> Unit
+) {
+    val firstStickerPath = pack.stickers.firstOrNull()?.filePath.orEmpty()
+    val thumbPath by produceState(
+        initialValue = pack.trayImageFile.ifBlank { firstStickerPath },
+        pack.trayImageFile,
+        firstStickerPath,
+        pack.imageDataVersion
+    ) {
+        value = withContext(Dispatchers.IO) {
+            val tray = pack.trayImageFile
+            if (tray.isNotBlank() && File(tray).let { it.exists() && it.length() > 0L }) {
+                tray
+            } else {
+                firstStickerPath
+            }
+        }
+    }
+    val hasAnyAudio = remember(pack.stickers) {
+        pack.stickers.any { it.hasAudio && !it.audioPath.isNullOrBlank() }
+    }
+    val typeMeta = remember(pack.stickers) { packTypeMeta(pack) }
+    val readyForWa = pack.stickers.size in StickerRepository.MIN_STICKERS_PER_PACK..StickerRepository.MAX_STICKERS_PER_PACK
+    val thumbShape = RoundedCornerShape(8.dp)
+
+    ElevatedCard(
+        onClick = onClick,
+        shape = MaterialTheme.shapes.large,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            AnimatedStickerPreview(
+                filePath = thumbPath,
+                contentDescription = "Ikon pack ${pack.name}",
+                cacheBustToken = pack.imageDataVersion,
+                backgroundColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                placeholderIcon = if (typeMeta.isAnimated) Icons.Rounded.AutoAwesomeMotion else Icons.Rounded.Collections,
+                modifier = Modifier
+                    .size(68.dp)
+                    .clip(thumbShape)
+                    .border(
+                        width = 1.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                        shape = thumbShape
+                    )
+            )
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = pack.name,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "Oleh ${pack.publisher}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    IconButton(
+                        onClick = onRenameClick,
+                        modifier = Modifier.size(38.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Edit,
+                            contentDescription = "Ubah nama pack",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+
+                    IconButton(
+                        onClick = onDeleteClick,
+                        modifier = Modifier.size(38.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Delete,
+                            contentDescription = "Hapus pack ${pack.name}",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                }
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    PackMetaBadge(
+                        text = "${pack.stickers.size}/30",
+                        containerColor = if (readyForWa) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        },
+                        contentColor = if (readyForWa) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
                         }
-                        Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "View Pack")
+                    )
+                    PackTypeBadge(typeMeta = typeMeta)
+                    if (hasAnyAudio) {
+                        PackMetaBadge(
+                            text = "Audio",
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            icon = Icons.AutoMirrored.Rounded.VolumeUp
+                        )
                     }
                 }
             }
@@ -341,717 +1609,621 @@ fun HomeScreen(
 @Composable
 fun PackDetailScreen(
     pack: StickerPack,
-    onBack: () -> Unit,
-    onAddSticker: () -> Unit,
-    onDeleteSticker: (String) -> Unit,
-    onExportToWhatsApp: (android.content.Context) -> Unit
+    playingStickerId: String?,
+    isAudioPlaying: Boolean,
+    onRenamePackClick: () -> Unit,
+    onStickerClick: (StickerItem) -> Unit,
+    onToggleAudio: (StickerItem) -> Unit,
+    onDeleteStickerClick: (String) -> Unit
 ) {
-    val context = LocalContext.current
-    var viewingSticker by remember { mutableStateOf<StickerItem?>(null) }
-    var stickerToDelete by remember { mutableStateOf<String?>(null) }
+    val audioCount = remember(pack.stickers) {
+        pack.stickers.count { it.hasAudio && !it.audioPath.isNullOrBlank() }
+    }
+    val typeMeta = remember(pack.stickers) { packTypeMeta(pack) }
+    val firstStickerPath = pack.stickers.firstOrNull()?.filePath.orEmpty()
+    val thumbPath by produceState(
+        initialValue = pack.trayImageFile.ifBlank { firstStickerPath },
+        pack.trayImageFile,
+        firstStickerPath,
+        pack.imageDataVersion
+    ) {
+        value = withContext(Dispatchers.IO) {
+            val tray = pack.trayImageFile
+            if (tray.isNotBlank() && File(tray).let { it.exists() && it.length() > 0L }) {
+                tray
+            } else {
+                firstStickerPath
+            }
+        }
+    }
+    val remainingForWa = (StickerRepository.MIN_STICKERS_PER_PACK - pack.stickers.size).coerceAtLeast(0)
+    val thumbShape = RoundedCornerShape(8.dp)
+    val cellShape = RoundedCornerShape(8.dp)
 
-    Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-            }
-            Spacer(modifier = Modifier.width(8.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(pack.name, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                Text("By ${pack.publisher}", fontSize = 14.sp)
-            }
-            Button(onClick = { onExportToWhatsApp(context) }) {
-                Text("Export to WA")
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp)
+    ) {
+        Surface(
+            shape = MaterialTheme.shapes.large,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 8.dp, bottom = 12.dp)
+        ) {
+            Row(
+                modifier = Modifier.padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                AnimatedStickerPreview(
+                    filePath = thumbPath,
+                    contentDescription = "Ikon tray ${pack.name}",
+                    cacheBustToken = pack.imageDataVersion,
+                    backgroundColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    placeholderIcon = if (typeMeta.isAnimated) Icons.Rounded.AutoAwesomeMotion else Icons.Rounded.Collections,
+                    modifier = Modifier
+                        .size(56.dp)
+                        .clip(thumbShape)
+                        .border(
+                            width = 1.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                            shape = thumbShape
+                        )
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        PackMetaBadge(
+                            text = "${pack.stickers.size}/30",
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                        PackTypeBadge(typeMeta = typeMeta)
+                        if (audioCount > 0) {
+                            PackMetaBadge(
+                                text = "$audioCount audio",
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                                icon = Icons.AutoMirrored.Rounded.VolumeUp
+                            )
+                        }
+                    }
+                    Text(
+                        text = if (remainingForWa > 0) {
+                            "Tambahkan $remainingForWa stiker lagi agar siap ekspor ke WhatsApp."
+                        } else {
+                            "Pack siap diekspor ke WhatsApp."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                IconButton(
+                    onClick = onRenamePackClick,
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Edit,
+                        contentDescription = "Ubah nama pack",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
             }
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
-
         if (pack.stickers.isEmpty()) {
-            Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Text("No stickers in this pack yet. Tap + to add!", color = Color.Gray)
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(bottom = 80.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Collections,
+                        contentDescription = null,
+                        modifier = Modifier.size(48.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                    )
+                    Text(
+                        text = "Pack ini masih kosong",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
+                    )
+                    Text(
+                        text = "Tekan tombol + di kanan bawah untuk menambahkan stiker.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                }
             }
         } else {
             LazyVerticalGrid(
                 columns = GridCells.Fixed(3),
-                modifier = Modifier.weight(1f).fillMaxWidth(),
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentPadding = PaddingValues(bottom = 104.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(pack.stickers) { sticker ->
-                    Card(
+                items(
+                    items = pack.stickers,
+                    key = { it.id },
+                    contentType = { "sticker_cell" }
+                ) { sticker ->
+                    val hasAudio = sticker.hasAudio && !sticker.audioPath.isNullOrBlank()
+                    val isThisPlaying = hasAudio && isAudioPlaying && playingStickerId == sticker.id
+
+                    Surface(
+                        onClick = { onStickerClick(sticker) },
+                        shape = cellShape,
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                        ),
                         modifier = Modifier
+                            .fillMaxWidth()
                             .aspectRatio(1f)
-                            .clickable { viewingSticker = sticker },
-                        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+                            .clip(cellShape)
                     ) {
                         Box(modifier = Modifier.fillMaxSize()) {
-                            val bitmap = BitmapFactory.decodeFile(sticker.filePath)
-                            if (bitmap != null) {
-                                Image(
-                                    bitmap = bitmap.asImageBitmap(),
-                                    contentDescription = "Sticker",
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentScale = ContentScale.Crop
-                                )
-                            }
-                            IconButton(
-                                onClick = { stickerToDelete = sticker.id },
+                            AnimatedStickerPreview(
+                                filePath = sticker.filePath,
+                                contentDescription = "Stiker ${sticker.emojis.joinToString(" ")}",
+                                cacheBustToken = pack.imageDataVersion,
+                                modifier = Modifier.fillMaxSize(),
+                                errorLabel = "Rusak"
+                            )
+
+                            // Compact corner delete icon with comfortable touch region
+                            Box(
                                 modifier = Modifier
                                     .align(Alignment.TopEnd)
-                                    .size(32.dp)
-                                    .background(Color.Black.copy(alpha = 0.4f), shape = MaterialTheme.shapes.small)
+                                    .size(36.dp)
+                                    .clickable { onDeleteStickerClick(sticker.id) },
+                                contentAlignment = Alignment.TopEnd
                             ) {
-                                Icon(Icons.Default.Delete, contentDescription = "Delete", tint = Color.White, modifier = Modifier.size(18.dp))
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    if (viewingSticker != null) {
-        val sticker = viewingSticker!!
-        AlertDialog(
-            onDismissRequest = { viewingSticker = null },
-            title = { Text("Sticker Detail") },
-            text = {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    val bitmap = BitmapFactory.decodeFile(sticker.filePath)
-                    if (bitmap != null) {
-                        Box(
-                            modifier = Modifier
-                                .size(200.dp)
-                                .clip(MaterialTheme.shapes.medium)
-                                .background(Color.DarkGray)
-                        ) {
-                            Image(
-                                bitmap = bitmap.asImageBitmap(),
-                                contentDescription = "Enlarged Sticker",
-                                modifier = Modifier.fillMaxSize(),
-                                contentScale = ContentScale.Crop
-                            )
-                        }
-                    }
-                    Text("Pack: ${pack.name}", fontWeight = FontWeight.Bold)
-                    Text("Emojis: ${sticker.emojis.joinToString(" ")}")
-                }
-            },
-            confirmButton = {
-                Button(onClick = { viewingSticker = null }) {
-                    Text("Close")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    stickerToDelete = sticker.id
-                    viewingSticker = null
-                }) {
-                    Text("Delete Sticker", color = Color.Red)
-                }
-            }
-        )
-    }
-
-    if (stickerToDelete != null) {
-        AlertDialog(
-            onDismissRequest = { stickerToDelete = null },
-            title = { Text("Confirm Deletion") },
-            text = { Text("Are you sure you want to delete this sticker from the pack?") },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        stickerToDelete?.let { onDeleteSticker(it) }
-                        stickerToDelete = null
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                ) {
-                    Text("Delete")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { stickerToDelete = null }) {
-                    Text("Cancel")
-                }
-            }
-        )
-    }
-}
-
-class TextLayerState(
-    val id: String = UUID.randomUUID().toString(),
-    initialText: String,
-    initialColor: Int = android.graphics.Color.WHITE,
-    initialSize: Float = 48f,
-    initialX: Float = 100f,
-    initialY: Float = 150f,
-    initialScale: Float = 1f
-) {
-    var text by mutableStateOf(initialText)
-    var color by mutableStateOf(initialColor)
-    var size by mutableStateOf(initialSize)
-    var x by mutableFloatStateOf(initialX)
-    var y by mutableFloatStateOf(initialY)
-    var scale by mutableFloatStateOf(initialScale)
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun EditorScreen(
-    repository: StickerRepository,
-    pack: StickerPack,
-    onSaveSticker: (StickerItem) -> Unit,
-    onCancel: () -> Unit
-) {
-    val context = LocalContext.current
-    val haptic = LocalHapticFeedback.current
-    var selectedImagePath by remember { mutableStateOf<Uri?>(null) }
-    var baseBitmap by remember { mutableStateOf<Bitmap?>(null) }
-
-    var imageOffsetX by remember { mutableFloatStateOf(0f) }
-    var imageOffsetY by remember { mutableFloatStateOf(0f) }
-    var imageScale by remember { mutableFloatStateOf(1f) }
-    var isCroppedToSquare by remember { mutableStateOf(true) }
-
-    val textLayers = remember { mutableStateListOf<TextLayerState>() }
-    var activeLayerId by remember { mutableStateOf<String?>(null) }
-    var isDraggingLayer by remember { mutableStateOf(false) }
-
-    var showAddTextDialog by remember { mutableStateOf(false) }
-    var currentEditText by remember { mutableStateOf("") }
-    var currentColorIndex by remember { mutableStateOf(0) }
-    var layerToDelete by remember { mutableStateOf<TextLayerState?>(null) }
-
-    val colors = listOf(
-        android.graphics.Color.WHITE to "White",
-        android.graphics.Color.YELLOW to "Yellow",
-        android.graphics.Color.CYAN to "Cyan",
-        android.graphics.Color.MAGENTA to "Magenta",
-        android.graphics.Color.RED to "Red",
-        android.graphics.Color.GREEN to "Green",
-        android.graphics.Color.BLACK to "Black"
-    )
-
-    val launcher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent()
-    ) { uri: Uri? ->
-        selectedImagePath = uri
-    }
-
-    LaunchedEffect(Unit) {
-        if (selectedImagePath == null) {
-            launcher.launch("image/*")
-        }
-    }
-
-    LaunchedEffect(selectedImagePath) {
-        if (selectedImagePath != null) {
-            try {
-                val inputStream = context.contentResolver.openInputStream(selectedImagePath!!)
-                baseBitmap = BitmapFactory.decodeStream(inputStream)
-                inputStream?.close()
-                imageOffsetX = 0f
-                imageOffsetY = 0f
-                imageScale = 1f
-            } catch (e: Exception) {
-                e.printStackTrace()
-                baseBitmap = null
-            }
-        }
-    }
-
-    fun buildFinalBitmap(): Bitmap? {
-        val bmp = baseBitmap ?: return null
-        val targetSize = 512
-        val outputBmp = Bitmap.createBitmap(targetSize, targetSize, Bitmap.Config.ARGB_8888)
-        val canvas = android.graphics.Canvas(outputBmp)
-        canvas.drawColor(android.graphics.Color.TRANSPARENT)
-
-        val matrix = android.graphics.Matrix()
-        if (isCroppedToSquare) {
-            val minDim = minOf(bmp.width, bmp.height).toFloat()
-            val scaleFactor = targetSize / minDim * imageScale
-            matrix.postScale(scaleFactor, scaleFactor)
-            val dx = (targetSize - bmp.width * scaleFactor) / 2f + imageOffsetX
-            val dy = (targetSize - bmp.height * scaleFactor) / 2f + imageOffsetY
-            matrix.postTranslate(dx, dy)
-        } else {
-            val scaleX = targetSize.toFloat() / bmp.width
-            val scaleY = targetSize.toFloat() / bmp.height
-            matrix.postScale(scaleX * imageScale, scaleY * imageScale)
-            matrix.postTranslate(imageOffsetX, imageOffsetY)
-        }
-
-        val paint = android.graphics.Paint().apply { isAntiAlias = true; isFilterBitmap = true }
-        canvas.drawBitmap(bmp, matrix, paint)
-
-        var finalBmp = outputBmp
-        for (layer in textLayers) {
-            val config = TextConfig(
-                text = layer.text,
-                textColor = layer.color,
-                textSize = layer.size * layer.scale,
-                x = layer.x,
-                y = layer.y
-            )
-            finalBmp = StickerTextRenderer.renderTextOnBitmap(finalBmp, config)
-        }
-        return finalBmp
-    }
-
-    var isSnappedX by remember { mutableStateOf(false) }
-    var isSnappedY by remember { mutableStateOf(false) }
-    var snapPullX by remember { mutableFloatStateOf(0f) }
-    var snapPullY by remember { mutableFloatStateOf(0f) }
-
-    val enterThresholdPx = 12f
-    val escapeThresholdPx = 26f
-    val canvasCenterX = 256f
-    val canvasCenterY = 256f
-
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("Edit Sticker", fontWeight = FontWeight.Bold) },
-                navigationIcon = {
-                    IconButton(onClick = onCancel) {
-                        Icon(Icons.Default.Close, contentDescription = "Cancel")
-                    }
-                },
-                actions = {
-                    Button(
-                        onClick = {
-                            val finalBmp = buildFinalBitmap()
-                            if (finalBmp != null && selectedImagePath != null) {
-                                try {
-                                    val stickerId = UUID.randomUUID().toString()
-                                    val outPath = File(context.filesDir, "${stickerId}.webp").absolutePath
-                                    StickerTextRenderer.saveBitmapToWebp(finalBmp, outPath)
-
-                                    onSaveSticker(
-                                        StickerItem(
-                                            id = stickerId,
-                                            filePath = outPath,
-                                            emojis = listOf("⭐")
-                                        )
+                                Box(
+                                    modifier = Modifier
+                                        .padding(4.dp)
+                                        .size(24.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.Black.copy(alpha = 0.56f))
+                                        .border(
+                                            width = 0.5.dp,
+                                            color = Color.White.copy(alpha = 0.28f),
+                                            shape = CircleShape
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Delete,
+                                        contentDescription = "Hapus stiker",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(14.dp)
                                     )
-                                } catch (e: Exception) {
-                                    e.printStackTrace()
                                 }
                             }
-                        },
-                        enabled = selectedImagePath != null && baseBitmap != null
-                    ) {
-                        Text("Save")
-                    }
-                }
-            )
-        }
-    ) { padding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .background(Color(0xFF121212))
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(320.dp)
-                        .background(Color.Black)
-                        .pointerInput(activeLayerId) {
-                            detectTransformGestures { _, pan, zoom, _ ->
-                                isDraggingLayer = true
-                                activeLayerId?.let { id ->
-                                    val layer = textLayers.find { it.id == id }
-                                    layer?.let {
-                                        if (!isSnappedX) {
-                                            it.x += pan.x * 1.5f
-                                            if (abs(it.x - canvasCenterX) <= enterThresholdPx) {
-                                                isSnappedX = true
-                                                it.x = canvasCenterX
-                                                snapPullX = 0f
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            }
-                                        } else {
-                                            snapPullX += pan.x * 1.5f
-                                            if (abs(snapPullX) >= escapeThresholdPx) {
-                                                isSnappedX = false
-                                                it.x = canvasCenterX + snapPullX
-                                                snapPullX = 0f
-                                            } else {
-                                                it.x = canvasCenterX
-                                            }
-                                        }
 
-                                        if (!isSnappedY) {
-                                            it.y += pan.y * 1.5f
-                                            if (abs(it.y - canvasCenterY) <= enterThresholdPx) {
-                                                isSnappedY = true
-                                                it.y = canvasCenterY
-                                                snapPullY = 0f
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            }
-                                        } else {
-                                            snapPullY += pan.y * 1.5f
-                                            if (abs(snapPullY) >= escapeThresholdPx) {
-                                                isSnappedY = false
-                                                it.y = canvasCenterY + snapPullY
-                                                snapPullY = 0f
-                                            } else {
-                                                it.y = canvasCenterY
-                                            }
-                                        }
-
-                                        it.scale = (it.scale * zoom).coerceIn(0.4f, 4f)
-                                    }
-                                } ?: run {
-                                    if (baseBitmap != null) {
-                                        imageOffsetX += pan.x
-                                        imageOffsetY += pan.y
-                                        imageScale = (imageScale * zoom).coerceIn(0.5f, 3f)
-
-                                        val imgCenterX = baseBitmap!!.width / 2f
-                                        val imgCenterY = baseBitmap!!.height / 2f
-                                        if (abs(imageOffsetX) <= 15f) imageOffsetX = 0f
-                                        if (abs(imageOffsetY) <= 15f) imageOffsetY = 0f
-                                    }
+                            // Compact animated badge
+                            if (sticker.isAnimated) {
+                                Surface(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomStart)
+                                        .padding(4.dp),
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = Color.Black.copy(alpha = 0.62f),
+                                    border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.24f))
+                                ) {
+                                    Text(
+                                        text = "ANIM",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontSize = 9.sp,
+                                            lineHeight = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            letterSpacing = 0.3.sp
+                                        ),
+                                        color = Color.White,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                    )
                                 }
                             }
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (baseBitmap != null) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .clip(RectangleShape)
-                        ) {
-                            Image(
-                                bitmap = baseBitmap!!.asImageBitmap(),
-                                contentDescription = "Base Image",
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .graphicsLayer(
-                                        scaleX = imageScale,
-                                        scaleY = imageScale,
-                                        translationX = imageOffsetX,
-                                        translationY = imageOffsetY
+
+                            // Compact audio preview button
+                            if (hasAudio) {
+                                FilledTonalIconButton(
+                                    onClick = { onToggleAudio(sticker) },
+                                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                        containerColor = if (isThisPlaying) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            Color.Black.copy(alpha = 0.62f)
+                                        },
+                                        contentColor = if (isThisPlaying) {
+                                            MaterialTheme.colorScheme.onPrimary
+                                        } else {
+                                            Color.White
+                                        }
                                     ),
-                                contentScale = if (isCroppedToSquare) ContentScale.Crop else ContentScale.Fit
-                            )
-
-                            Canvas(modifier = Modifier.fillMaxSize()) {
-                                if (isSnappedX) {
-                                    drawLine(
-                                        color = Color(0xFF00E5FF),
-                                        start = Offset(size.width / 2f, 0f),
-                                        end = Offset(size.width / 2f, size.height),
-                                        strokeWidth = 3f
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .padding(4.dp)
+                                        .size(26.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (isThisPlaying) {
+                                            Icons.Rounded.Stop
+                                        } else {
+                                            Icons.AutoMirrored.Rounded.VolumeUp
+                                        },
+                                        contentDescription = if (isThisPlaying) {
+                                            "Hentikan audio stiker"
+                                        } else {
+                                            "Putar audio stiker"
+                                        },
+                                        modifier = Modifier.size(14.dp)
                                     )
                                 }
-                                if (isSnappedY) {
-                                    drawLine(
-                                        color = Color(0xFFFFB300),
-                                        start = Offset(0f, size.height / 2f),
-                                        end = Offset(size.width, size.height / 2f),
-                                        strokeWidth = 3f
-                                    )
-                                }
-                            }
-
-                            Box(modifier = Modifier.fillMaxSize()) {
-                                textLayers.forEach { layer ->
-                                    val isSelected = activeLayerId == layer.id
-                                    Box(
-                                        modifier = Modifier
-                                            .offset(layer.x.dp, layer.y.dp)
-                                            .clickable { activeLayerId = layer.id }
-                                            .then(
-                                                if (isSelected) Modifier.border(2.dp, Color.Cyan, MaterialTheme.shapes.small)
-                                                else Modifier
-                                            )
-                                            .padding(4.dp)
-                                    ) {
-                                        Text(
-                                            text = layer.text,
-                                            color = Color(layer.color),
-                                            fontSize = (layer.size * layer.scale).sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
-                                }
                             }
                         }
-                    } else {
-                        Text("Select an image to begin", color = Color.LightGray)
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = { launcher.launch("image/*") },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Default.Image, contentDescription = "Gallery", modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Ganti Gambar")
-                    }
-                    Button(
-                        onClick = {
-                            currentEditText = "Sticker Me"
-                            showAddTextDialog = true
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Default.Add, contentDescription = "Add Text", modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Teks")
-                    }
-                    OutlinedButton(
-                        onClick = { isCroppedToSquare = !isCroppedToSquare },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Default.Crop, contentDescription = "Crop", modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(if (isCroppedToSquare) "Fit" else "1:1")
-                    }
-                }
-
-                if (textLayers.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text("Layers:", fontSize = 12.sp, color = Color.Gray)
-                        textLayers.forEach { layer ->
-                            FilterChip(
-                                selected = activeLayerId == layer.id,
-                                onClick = { activeLayerId = layer.id },
-                                label = { Text(layer.text.take(8)) },
-                                trailingIcon = {
-                                    IconButton(
-                                        onClick = { layerToDelete = layer },
-                                        modifier = Modifier.size(16.dp)
-                                    ) {
-                                        Icon(Icons.Default.Close, contentDescription = "Delete", tint = Color.Red)
-                                    }
-                                }
-                            )
-                        }
-                    }
-                }
-            }
-
-            AnimatedVisibility(
-                visible = isDraggingLayer,
-                enter = fadeIn(),
-                exit = fadeOut(),
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 24.dp)
-            ) {
-                Surface(
-                    color = MaterialTheme.colorScheme.errorContainer,
-                    shape = MaterialTheme.shapes.extraLarge,
-                    tonalElevation = 8.dp,
-                    modifier = Modifier
-                        .clickable {
-                            activeLayerId?.let { id ->
-                                textLayers.find { it.id == id }?.let { layerToDelete = it }
-                            }
-                            isDraggingLayer = false
-                        }
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(Icons.Default.Delete, contentDescription = "Trash", tint = MaterialTheme.colorScheme.onErrorContainer)
-                        Text("Drag to delete", color = MaterialTheme.colorScheme.onErrorContainer, fontWeight = FontWeight.Bold)
                     }
                 }
             }
         }
     }
-
-    if (showAddTextDialog) {
-        AlertDialog(
-            onDismissRequest = { showAddTextDialog = false },
-            title = { Text("Add Text Layer") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = currentEditText,
-                        onValueChange = { currentEditText = it },
-                        label = { Text("Text content") }
-                    )
-                    Text("Color Palette:", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        colors.forEachIndexed { idx, pair ->
-                            FilterChip(
-                                selected = currentColorIndex == idx,
-                                onClick = { currentColorIndex = idx },
-                                label = { Text(pair.second, fontSize = 11.sp) }
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    if (currentEditText.isNotBlank()) {
-                        val newLayer = TextLayerState(
-                            initialText = currentEditText,
-                            initialColor = colors[currentColorIndex].first,
-                            initialX = 120f,
-                            initialY = 150f + (textLayers.size * 60f)
-                        )
-                        textLayers.add(newLayer)
-                        activeLayerId = newLayer.id
-                        showAddTextDialog = false
-                    }
-                }) {
-                    Text("Add")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showAddTextDialog = false }) { Text("Cancel") }
-            }
-        )
-    }
-
-    if (layerToDelete != null) {
-        AlertDialog(
-            onDismissRequest = { layerToDelete = null },
-            title = { Text("Hapus Teks?") },
-            text = { Text("Apakah kamu yakin ingin menghapus teks ini dari stiker?") },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        layerToDelete?.let { layer ->
-                            textLayers.remove(layer)
-                            if (activeLayerId == layer.id) activeLayerId = textLayers.lastOrNull()?.id
-                        }
-                        layerToDelete = null
-                        isDraggingLayer = false
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                ) {
-                    Text("Hapus")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { layerToDelete = null }) {
-                    Text("Batal")
-                }
-            }
-        )
-    }
 }
 
-
-
 @Composable
-fun CreatePackDialog(onDismiss: () -> Unit, onCreate: (String, String) -> Unit) {
+fun CreatePackDialog(
+    onDismiss: () -> Unit,
+    onCreate: (name: String, author: String) -> Unit
+) {
     var name by remember { mutableStateOf("") }
     var author by remember { mutableStateOf("") }
+    var hasInteracted by remember { mutableStateOf(false) }
+    val trimmedName = name.trim()
+    val nameValidationError = StickerRepository.validatePackName(name)
+    val visibleError = if (hasInteracted) nameValidationError else null
+    val canCreate = nameValidationError == null
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Create Sticker Pack") },
+        title = {
+            Text(
+                text = "Buat Pack Stiker",
+                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold)
+            )
+        },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Pack Name") })
-                OutlinedTextField(value = author, onValueChange = { author = it }, label = { Text("Author Name") })
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = {
+                        name = it
+                        hasInteracted = true
+                    },
+                    label = { Text("Nama Pack") },
+                    singleLine = true,
+                    isError = visibleError != null,
+                    shape = RoundedCornerShape(12.dp),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                    supportingText = {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = visibleError.orEmpty(),
+                                color = if (visibleError != null) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    Color.Transparent
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = "${trimmedName.length}/${StickerRepository.MAX_PACK_NAME_LENGTH}",
+                                color = if (trimmedName.length > StickerRepository.MAX_PACK_NAME_LENGTH) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = author,
+                    onValueChange = { author = it },
+                    label = { Text("Nama Author") },
+                    placeholder = { Text("StickerMe User") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(
+                        onDone = {
+                            hasInteracted = true
+                            if (canCreate) {
+                                onCreate(trimmedName, author.trim().ifBlank { "StickerMe User" })
+                            }
+                        }
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    text = "Satu pack bisa berisi stiker statis, animasi, dan audio sekaligus.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         },
         confirmButton = {
-            Button(onClick = { if (name.isNotBlank()) onCreate(name, author.ifBlank { "Sticker Me User" }) }) {
-                Text("Create")
+            Button(
+                onClick = {
+                    hasInteracted = true
+                    if (canCreate) {
+                        onCreate(trimmedName, author.trim().ifBlank { "StickerMe User" })
+                    }
+                },
+                enabled = canCreate,
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Text("Buat")
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
-        }
+            TextButton(
+                onClick = onDismiss,
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Text("Batal")
+            }
+        },
+        shape = MaterialTheme.shapes.extraLarge,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
     )
 }
 
 @Composable
-fun AddFontDialog(repository: StickerRepository, onDismiss: () -> Unit) {
+fun AddFontDialog(
+    repository: StickerRepository,
+    onDismiss: () -> Unit
+) {
     val context = LocalContext.current
-    var fonts by remember { mutableStateOf(repository.getCustomFonts()) }
+    val scope = rememberCoroutineScope()
+    var fonts by remember { mutableStateOf<List<File>>(emptyList()) }
+    var isImporting by remember { mutableStateOf(false) }
+    var importError by remember { mutableStateOf<String?>(null) }
+    var importSuccess by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(repository) {
+        fonts = withContext(Dispatchers.IO) {
+            repository.getCustomFonts()
+        }
+    }
 
     val fontLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
-        uri?.let {
-            try {
-                val inputStream = context.contentResolver.openInputStream(it)
-                val targetFile = File(repository.getFontsDir(), "custom_${System.currentTimeMillis()}.ttf")
-                inputStream?.use { input ->
-                    targetFile.outputStream().use { output ->
-                        input.copyTo(output)
-                    }
+        if (uri == null) return@rememberLauncherForActivityResult
+        importError = null
+        importSuccess = null
+        isImporting = true
+
+        scope.launch {
+            val outcome = withContext(Dispatchers.IO) {
+                val displayName = resolveDocumentDisplayName(context, uri)
+                if (displayName.isNullOrBlank()) {
+                    return@withContext Triple(
+                        null as List<File>?,
+                        "Tidak dapat membaca nama file font. Pastikan file berformat .ttf atau .otf.",
+                        null as String?
+                    )
                 }
-                fonts = repository.getCustomFonts()
-            } catch (e: Exception) {
-                e.printStackTrace()
+                val ext = displayName.substringAfterLast('.', "").lowercase(Locale.ROOT)
+                if (ext != "ttf" && ext != "otf") {
+                    return@withContext Triple(
+                        null,
+                        "Format '$displayName' tidak didukung. Pilih file .ttf atau .otf.",
+                        null
+                    )
+                }
+
+                try {
+                    val stream = context.contentResolver.openInputStream(uri)
+                        ?: return@withContext Triple(
+                            null,
+                            "Tidak dapat membuka file font yang dipilih.",
+                            null
+                        )
+                    repository.saveImportedFont(displayName, stream).fold(
+                        onSuccess = { savedFile ->
+                            Triple(
+                                repository.getCustomFonts(),
+                                null,
+                                "Font '${savedFile.name}' berhasil diimpor."
+                            )
+                        },
+                        onFailure = { err ->
+                            Log.e(TAG, "Font import failed for '$displayName'", err)
+                            Triple(
+                                null,
+                                err.message ?: "Gagal menyimpan file font.",
+                                null
+                            )
+                        }
+                    )
+                } catch (e: Exception) {
+                    Log.e(TAG, "Unexpected font import error for $uri", e)
+                    Triple(null, e.message ?: "Gagal membaca file font.", null)
+                }
             }
+            isImporting = false
+            val (updatedFonts, err, ok) = outcome
+            if (updatedFonts != null) fonts = updatedFonts
+            importError = err
+            importSuccess = ok
         }
     }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Custom Fonts Manager") },
+        title = {
+            Text(
+                text = "Font Kustom",
+                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold)
+            )
+        },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { fontLauncher.launch("*/*") }) {
-                    Text("Import Font File (.ttf / .otf)")
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                FilledTonalButton(
+                    onClick = { fontLauncher.launch("*/*") },
+                    enabled = !isImporting,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (isImporting) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Impor Font (.ttf / .otf)")
                 }
-                Spacer(modifier = Modifier.height(8.dp))
-                Text("Installed Fonts:", fontWeight = FontWeight.Bold)
+
+                if (importError != null) {
+                    Text(
+                        text = importError!!,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+                if (importSuccess != null) {
+                    Text(
+                        text = importSuccess!!,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+
+                Text(
+                    text = "Font Terpasang (${fonts.size}):",
+                    style = MaterialTheme.typography.labelLarge
+                )
                 if (fonts.isEmpty()) {
-                    Text("No custom fonts imported.")
+                    Text(
+                        text = "Belum ada font kustom yang diimpor.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 } else {
-                    fonts.forEach { font ->
-                        Text("• ${font.name}", fontSize = 14.sp)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 180.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        fonts.forEach { font ->
+                            Text(
+                                text = "• ${font.name}",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
                     }
                 }
             }
         },
         confirmButton = {
-            Button(onClick = onDismiss) { Text("Close") }
-        }
+            Button(
+                onClick = onDismiss,
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Text("Tutup")
+            }
+        },
+        shape = MaterialTheme.shapes.extraLarge,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
     )
 }
 
-fun exportToWhatsApp(context: android.content.Context, pack: StickerPack) {
-    try {
-        val intent = Intent("com.whatsapp.intent.action.ENABLE_STICKER_PACK").apply {
-            putExtra("sticker_pack_id", pack.identifier)
-            putExtra("sticker_pack_authority", "com.example.stickerme.stickercontentprovider")
-            putExtra("sticker_pack_name", pack.name)
+private suspend fun probeVideoDurationMs(context: Context, uri: Uri): Result<Long> =
+    withContext(Dispatchers.IO) {
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(context, uri)
+            val rawDuration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+            val durationMs = rawDuration?.toLongOrNull()
+            if (durationMs == null || durationMs <= 0L) {
+                Result.failure(IllegalArgumentException(context.getString(R.string.video_read_error)))
+            } else {
+                Result.success(durationMs)
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to read video metadata duration for $uri", e)
+            Result.failure(
+                IllegalArgumentException(
+                    e.message ?: context.getString(R.string.video_read_error),
+                    e
+                )
+            )
+        } finally {
+            try {
+                retriever.release()
+            } catch (e: Exception) {
+                Log.w(TAG, "Error releasing MediaMetadataRetriever: ${e.message}")
+            }
         }
-        context.startActivity(intent)
+    }
+
+private fun resolveDocumentDisplayName(context: Context, uri: Uri): String? {
+    try {
+        context.contentResolver.query(
+            uri,
+            arrayOf(OpenableColumns.DISPLAY_NAME),
+            null,
+            null,
+            null
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0) {
+                    val name = cursor.getString(idx)
+                    if (!name.isNullOrBlank()) return name.trim()
+                }
+            }
+        }
     } catch (e: Exception) {
-        e.printStackTrace()
-        android.widget.Toast.makeText(context, "WhatsApp is not installed or export failed", android.widget.Toast.LENGTH_LONG).show()
+        Log.w(TAG, "Failed querying DISPLAY_NAME for $uri: ${e.message}")
+    }
+
+    val lastSegment = uri.lastPathSegment?.substringAfterLast('/')?.trim()
+    if (!lastSegment.isNullOrBlank() && lastSegment.contains('.')) {
+        return lastSegment
+    }
+    val mime = context.contentResolver.getType(uri)?.lowercase(Locale.ROOT)
+    return when {
+        mime?.contains("otf") == true || mime?.contains("opentype") == true -> "imported_font.otf"
+        mime?.contains("ttf") == true || mime?.contains("truetype") == true -> "imported_font.ttf"
+        else -> lastSegment
     }
 }

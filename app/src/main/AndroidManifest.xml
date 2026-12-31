@@ -5,6 +5,9 @@
     <queries>
         <package android:name="com.whatsapp" />
         <package android:name="com.whatsapp.w4b" />
+        <intent>
+            <action android:name="com.whatsapp.intent.action.ENABLE_STICKER_PACK" />
+        </intent>
     </queries>
 
     <application
@@ -17,12 +20,14 @@
         tools:ignore="AllowBackup">
 
         <provider
-            android:name=".provider.StickerContentProvider"
-            android:authorities="com.example.stickerme.stickercontentprovider"
+            android:name="com.example.stickerme.provider.StickerContentProvider"
+            android:authorities="${stickerAuthority}"
+            android:enabled="true"
             android:exported="true"
-            android:grantUriPermissions="true" />
+            android:readPermission="com.whatsapp.sticker.READ" />
 
-        <activity android:name=".ui.MainActivity"
+        <activity
+            android:name="com.example.stickerme.ui.MainActivity"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

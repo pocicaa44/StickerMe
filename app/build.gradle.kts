@@ -8,7 +8,9 @@ plugins {
 
 val APP_VERSION_NAME : String by project
 val APP_VERSION_CODE : String by project
-val APP_ID : String by project
+val APP_ID: String = (project.findProperty("APP_ID") as String?)
+    ?.takeIf { it.isNotBlank() }
+    ?: "com.example.stickerme"
 
 android {
     compileSdk = libs.versions.compile.sdk.version.get().toInt()
@@ -16,20 +18,37 @@ android {
 
     defaultConfig {
         minSdk = libs.versions.min.sdk.version.get().toInt()
+        targetSdk = libs.versions.target.sdk.version.get().toInt()
         namespace = APP_ID
 
         applicationId = APP_ID
         versionCode = APP_VERSION_CODE.toInt()
         versionName = APP_VERSION_NAME
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        manifestPlaceholders["stickerAuthority"] = "${APP_ID}.stickercontentprovider"
+        buildConfigField(
+            "String",
+            "STICKER_CONTENT_PROVIDER_AUTHORITY",
+            "\"${APP_ID}.stickercontentprovider\""
+        )
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
     }
     buildFeatures {
-        viewBinding = true
+        buildConfig = true
+        viewBinding = false
         compose = true
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+    }
+    testOptions {
+        unitTests {
+            isReturnDefaultValues = true
+        }
     }
     buildTypes {
         getByName("release") {
@@ -75,6 +94,7 @@ dependencies {
     implementation(libs.androidx.appcompat)
     implementation(libs.androidx.constraint.layout)
     implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.exifinterface)
     implementation(libs.androidx.activity.compose)
     implementation(libs.gson)
 
@@ -85,6 +105,8 @@ dependencies {
     implementation(libs.compose.material)
     implementation(libs.compose.material3)
     implementation(libs.compose.material.icons.extended)
+    implementation(libs.coil.compose)
+    implementation(libs.coil.gif)
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.ui)
 
